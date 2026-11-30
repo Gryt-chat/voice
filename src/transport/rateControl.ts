@@ -13,7 +13,7 @@ export interface LinkSample {
   dropped: number;
   /** The worst share of pieces any viewer had to ask for again (0 to 1) and queueing delay (ms) since the last
       reading, or undefined if no viewer reported. */
-  viewer?: { loss: number; delay: number };
+  viewer?: { loss: number; delay: number; rate?: number };
 }
 
 export const LOSS_LIMIT = 0.05;
@@ -71,7 +71,7 @@ export class RateControl {
     const sent = s.packetsSent - p.packetsSent;
     const loss = sent > 0 ? (s.packetsLost - p.packetsLost) / sent : 0;
     const rate = ((s.bytesSent - p.bytesSent) * 8 * 1000) / (s.at - p.at);
-    const { loss: viewerLoss, delay } = s.viewer ?? { loss: 0, delay: 0 };
+    const { loss: viewerLoss, delay, rate: received = 0 } = s.viewer ?? { loss: 0, delay: 0 };
     const rising = !!s.viewer && delay >= DELAY_FLOOR_MS && delay >= this.delay + DELAY_RISE_MS;
     if (s.viewer) this.delay = delay;
     const queued = rising || delay >= QUEUE_DELAY_MS || (viewerLoss > LOSS_LIMIT && delay >= DELAY_FLOOR_MS);
@@ -79,7 +79,8 @@ export class RateControl {
     if (over) {
       const deeper = !this.bad && viewerLoss > HEAVY_LOSS ? 1 - viewerLoss / 2 : 1;
       // What actually went, not what was asked for: an encoder under its target would otherwise hide the cut.
-      const from = Math.min(this.target, rate || this.target);
+      const went = Math.min(this.target, rate || this.target);
+      const from = received > 0 ? Math.min(went, received) : went;
       // Deeper by the queue's share of a second, so it drains in about one.
       const drain = 1 - Math.min(delay / 1000, 0.5);
       this.target = Math.max(this.min, from * BACK_OFF * deeper * drain);
@@ -118,9 +119,14 @@ export class Tally {
   private fast = false;
   /** The last two frames' queueing, µs, newest first. */
   private latest: [number, number] = [0, 0];
+  private reportedMs = 0;
+  private bytes = 0;
+  private mark: [number, number] | null = null;
+  private rate = 0;
 
-  received(): void {
+  received(bytes: number): void {
     this.got++;
+    this.bytes += bytes;
   }
 
   /** Pieces asked for again. */
@@ -130,7 +136,10 @@ export class Tally {
 
   /** A frame's first piece: its capture stamp in µs (u32) and when it came, in ms. The two clocks' offset cancels
       against the quickest frame of the last 5 to 10 s. */
-  arrived(timestamp: number, at: number): void {
+  arrived(timestamp: number, bytes: number, at: number): void {
+    const before = Math.max(0, this.bytes - bytes);
+    if (this.mark && at > this.mark[0]) this.rate = Math.round((Math.max(0, before - this.mark[1]) * 8) / (at - this.mark[0]));
+    this.mark = [at, before];
     const age = (Math.round(at * 1000) - timestamp) >>> 0;
     this.firstAge ??= age;
     const rel = (age - this.firstAge) | 0;
@@ -146,17 +155,18 @@ export class Tally {
   }
 
   /** Called often: the demand's loss (0 to 1) and delay (ms) once a tick, or null if it isn't due or nothing came. */
-  tick(now: number): { loss: number; delay: number } | null {
+  tick(now: number): { loss: number; delay: number; rate: number } | null {
     this.since ??= now;
     const waited = now - this.since;
     // Two frames in a row queued: that goes out at once, as the last saw it, since the window's mean is mostly from before.
-    const early = !this.fast && this.frames > 1 && waited >= EARLY_GAP_MS && Math.min(...this.latest) >= DELAY_FLOOR_MS * 1000;
+    const early = this.reportedMs < DELAY_FLOOR_MS && this.frames > 1 && waited >= EARLY_GAP_MS && Math.min(...this.latest) >= DELAY_FLOOR_MS * 1000;
     if (waited < (this.fast ? FAST_TICK_MS : TICK_MS) && !early) return null;
     const loss = this.got > 0 ? Math.min(1, this.asked / this.got) : 0;
     const mean = this.frames > 0 ? this.excess / this.frames / 1000 : 0;
     const delay = early ? this.latest[0] / 1000 : mean;
     this.fast = loss > LOSS_LIMIT || delay >= FAST_DELAY_MS;
-    const out = this.got > 0 ? { loss, delay } : null;
+    this.reportedMs = delay;
+    const out = this.got > 0 ? { loss, delay, rate: this.rate } : null;
     this.since = now;
     this.got = this.asked = this.excess = this.frames = 0;
     return out;

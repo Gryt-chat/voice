@@ -118,16 +118,19 @@ export interface Demand {
   loss?: number;
   /** Queueing delay in ms, sent in 4 ms steps: how far frames arrive behind the quickest one lately. */
   delay?: number;
+  rate?: number;
 }
 
 export function demandRequest(sender: number, track: number, d: Demand): Uint8Array {
-  const b = control(CONTROL_DEMAND, sender, track, 0);
+  const rate = Math.min(0xffffffff, Math.round(d.rate ?? 0));
+  const b = control(CONTROL_DEMAND, sender, track, 0, rate > 0 ? 4 : 0);
   const v = new DataView(b.buffer);
   v.setUint16(8, Math.min(0xffff, d.width));
   v.setUint16(10, Math.min(0xffff, d.height));
   v.setUint16(12, Math.min(0xffff, d.fps));
   b[14] = Math.round(Math.min(1, Math.max(0, d.loss ?? 0)) * 255);
   b[15] = Math.round(Math.min(255, Math.max(0, (d.delay ?? 0) / 4)));
+  if (rate > 0) v.setUint32(VIDEO_HEADER, rate);
   return b;
 }
 
@@ -146,7 +149,7 @@ export function readForwardedVideo(b: Uint8Array): Forwarded | null {
     if (rest[1] === CONTROL_KEYFRAME) return { kind: "keyframe", track: rest[2] };
     if (rest[1] !== CONTROL_DEMAND) return null;
     const v = new DataView(rest.buffer, rest.byteOffset, rest.byteLength);
-    return { kind: "demand", track: rest[2], watchers: rest[3], demand: { width: v.getUint16(8), height: v.getUint16(10), fps: v.getUint16(12), loss: rest[14] / 255, delay: rest[15] * 4 } };
+    return { kind: "demand", track: rest[2], watchers: rest[3], demand: { width: v.getUint16(8), height: v.getUint16(10), fps: v.getUint16(12), loss: rest[14] / 255, delay: rest[15] * 4, rate: v.getUint32(4) } };
   }
   const head = readPiece(rest);
   return head ? { kind: "piece", sender, piece: rest, head } : null;
