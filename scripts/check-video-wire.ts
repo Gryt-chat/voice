@@ -2,7 +2,7 @@
 
 import assert from "node:assert/strict";
 
-import { FAST_TICK_MS, LayerControl, RateControl, Tally } from "../dist/transport/rateControl.js";
+import { FAST_TICK_MS, keyframeBitrate, LayerControl, RateControl, Tally } from "../dist/transport/rateControl.js";
 import { Pacer } from "../dist/transport/videoPacer.js";
 import { GIVE_UP_MS, KEYFRAME_EVERY_MS, RESEND_AFTER_MS, RESEND_EVERY_MS, VideoAssembler } from "../dist/transport/videoAssembly.js";
 import {
@@ -238,6 +238,8 @@ assert.deepEqual(pacer.plan(1, 2, 0), [0, 25], "a first frame spreads over 50 ms
 assert.deepEqual(pacer.plan(1, 4, 40), [40, 50, 60, 70], "over the 40 ms since the last");
 assert.deepEqual(pacer.plan(2, 2, 50), [70, 75], "another track waits behind what's queued");
 assert.deepEqual(pacer.plan(1, 1, 500), [500], "a lone piece waited");
+
+assert.deepEqual([keyframeBitrate(6e6, 3e5), keyframeBitrate(8e5, 3e5)], [1.5e6, 3e5], "a keyframe's share, over the floor");
 
 // A viewer's layers: drop one after 2 s of resends, raise after 5 s clean.
 const lc = new LayerControl(3, 0);

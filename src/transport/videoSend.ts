@@ -2,6 +2,7 @@
     client-rs sends it, cut into pieces. The bitrate follows rateControl's estimate of what the uplink takes. */
 
 import { readFrames } from "./frameTrack";
+import { keyframeBitrate } from "./rateControl";
 import { CODEC_H264, splitFrame } from "./videoWire";
 
 export interface VideoSendOptions {
@@ -71,6 +72,7 @@ export function startVideoSend(o: {
   let config: VideoEncoderConfig | null = null;
   let encoder: VideoEncoder | null = null;
   let wantKey = true;
+  let fresh = true;
   let frameNo = 0;
   let credit = 1;
   let creditAt = performance.now();
@@ -109,6 +111,7 @@ export function startVideoSend(o: {
     s.layers = Number(picked.scalabilityMode?.slice(3) ?? 1);
     s.hardware = picked.hardwareAcceleration === "prefer-hardware";
     wantKey = true;
+    fresh = true;
   };
 
   const reader = readFrames(o.source).getReader();
@@ -147,8 +150,11 @@ export function startVideoSend(o: {
         }
         if (started.size > 64) started.clear();
         started.set(frame.timestamp, { at: now, stamp: clock() });
+        const small = wantKey && !fresh && (config as VideoEncoderConfig | null);
+        if (small) enc.configure({ ...small, bitrate: keyframeBitrate(small.bitrate ?? bitrate, MIN_BITRATE) });
         enc.encode(frame, { keyFrame: wantKey });
-        wantKey = false;
+        if (small) enc.configure(small);
+        wantKey = fresh = false;
         frame.close();
       }
     } catch (e) {
