@@ -22,6 +22,9 @@
 /* Someone silent this long has left or muted: their decoder is freed until they speak again. */
 #define SENDER_TIMEOUT_MS 10000
 #define SPEAKING_HOLD_MS 250
+#define SPARE_OVER_MS (2 * FRAME_MS)
+#define SPARE_AFTER_MS 10000
+#define SPARE_EVERY_MS 1000
 
 static double monotonic_ms(void) {
 #ifdef _WIN32
@@ -379,6 +382,15 @@ void gv_engine_render(gv_engine *e, float *out, size_t frames) {
       atomic_store(&e->speaking[i], 0);
       atomic_store(&e->slot_id[i], 0);
       continue;
+    }
+    gv_jitter *j = &s->jitter;
+    uint32_t trouble = j->stats.late + j->stats.lost + j->stats.rebuffered;
+    if (!j->playing || trouble != s->spare_trouble || gv_jitter_depth_ms(j) - gv_jitter_target_ms(j) <= SPARE_OVER_MS) {
+      s->spare_ms = 0;
+      s->spare_trouble = trouble;
+    } else if ((s->spare_ms += frames * 1000.0 / SAMPLE_RATE) >= SPARE_AFTER_MS) {
+      gv_jitter_drop(j);
+      s->spare_ms -= SPARE_EVERY_MS;
     }
     double sum = 0;
     float gain = gain_for(e, s->id);
