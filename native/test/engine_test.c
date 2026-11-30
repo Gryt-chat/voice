@@ -29,6 +29,7 @@ static gv_engine far;
 static uint8_t held[64][4 + GV_HEADER_BYTES + 16];
 static size_t held_len[64];
 static int held_due[64], n_held, block_no;
+static double block_clock(void) { return block_no * BLOCK * 1000.0 / SR; }
 
 static void delayed(void *user, const uint8_t *packet, size_t len) {
   (void)user;
@@ -206,6 +207,7 @@ int main(void) {
   gv_engine_destroy(&engine);
   /* Through a delayed path: 15 blocks is 40 ms each way, so the round trip has to come out at 80. */
   assert(gv_engine_init(&far, &off, 192000, 256000, delayed, NULL) == 0);
+  far.clock = block_clock;
   static float silence[BLOCK], sink[BLOCK * 2];
   for (block_no = 0; block_no < 200; block_no++) {
     gv_engine_capture(&far, silence, BLOCK, 1);
@@ -215,9 +217,9 @@ int main(void) {
   }
   assert(gv_engine_rtt(&far, ids, rtt, GV_MAX_SENDERS) == 1 && ids[0] == 9);
   double want = 2 * DELAY_BLOCKS * BLOCK * 1000.0 / SR;
-  assert(fabs(rtt[0] - want) < 3);
+  assert(fabs(rtt[0] - want) < 0.1);
   gv_engine_destroy(&far);
-  printf("native engine ok: a beep through capture and render in %.1f ms with no network, at %.2f; a one-sided mic sent in both ears; real stereo kept apart (right %.3f); muted sends nothing; speaking named and cleared; levels about -9 dB for a 0.5 beep, the mic silent when muted; per-sender volume; round trips measured to within 3 ms of a known delay\n",
+  printf("native engine ok: a beep through capture and render in %.1f ms with no network, at %.2f; a one-sided mic sent in both ears; real stereo kept apart (right %.3f); muted sends nothing; speaking named and cleared; levels about -9 dB for a 0.5 beep, the mic silent when muted; per-sender volume; round trips measured to a tenth of a ms of a known delay\n",
          delay_ms, peak, right);
   return 0;
 }

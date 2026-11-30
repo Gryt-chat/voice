@@ -2,6 +2,11 @@
 
 #include <math.h>
 #include <string.h>
+#ifdef _WIN32
+#include <windows.h>
+#else
+#include <time.h>
+#endif
 
 #define GV_PROBE_PING 1
 #define GV_PROBE_PONG 2
@@ -18,6 +23,19 @@
 #define SENDER_TIMEOUT_MS 10000
 #define SPEAKING_HOLD_MS 250
 
+static double monotonic_ms(void) {
+#ifdef _WIN32
+  LARGE_INTEGER f, c;
+  QueryPerformanceFrequency(&f);
+  QueryPerformanceCounter(&c);
+  return (double)c.QuadPart * 1000.0 / (double)f.QuadPart;
+#else
+  struct timespec t;
+  clock_gettime(CLOCK_MONOTONIC, &t);
+  return (double)t.tv_sec * 1000.0 + (double)t.tv_nsec / 1e6;
+#endif
+}
+
 int gv_engine_init(gv_engine *e, const gv_effect_settings *s, int bitrate, int stereo_bitrate, gv_send_fn send, void *user) {
   memset(e, 0, sizeof *e);
   gv_effects_init(&e->effects, SAMPLE_RATE, s);
@@ -25,6 +43,7 @@ int gv_engine_init(gv_engine *e, const gv_effect_settings *s, int bitrate, int s
   e->stereo = gryt_encoder_create(SAMPLE_RATE, 2, GV_OPUS_RESTRICTED_LOWDELAY, stereo_bitrate, 5);
   e->send = send;
   e->user = user;
+  e->clock = monotonic_ms;
   atomic_init(&e->sending, 1);
   atomic_init(&e->output_gain, 1.0f);
   atomic_init(&e->effects_changed, false);
@@ -127,30 +146,32 @@ static void send_probe(gv_engine *e, uint8_t kind, uint32_t nonce, double hold_m
 
 /* Pongs go out muted too, so someone listening still has a round trip; pings only while sending, once a second. */
 static void probe(gv_engine *e) {
-  for (int i = 0; i < e->n_pongs; i++) send_probe(e, GV_PROBE_PONG, e->pong_nonce[i], e->now_ms - e->pong_at[i]);
+  double now = e->clock();
+  for (int i = 0; i < e->n_pongs; i++) send_probe(e, GV_PROBE_PONG, e->pong_nonce[i], now - e->pong_at[i]);
   e->n_pongs = 0;
   if (!atomic_load(&e->sending) || e->now_ms - e->probe_at < GV_PROBE_EVERY_MS) return;
   e->probe_at = e->now_ms;
   e->rng ^= e->rng << 13, e->rng ^= e->rng >> 17, e->rng ^= e->rng << 5;
   int at = e->next_ping++ % GV_PINGS;
   e->ping_nonce[at] = e->rng;
-  e->ping_at[at] = e->now_ms;
+  e->ping_at[at] = now;
   send_probe(e, GV_PROBE_PING, e->rng, 0);
 }
 
-static void heard_probe(gv_engine *e, uint32_t sender, const gv_packet *p) {
+/* at is when the packet came off the network, not when render got to it. */
+static void heard_probe(gv_engine *e, uint32_t sender, const gv_packet *p, double at) {
   if (p->opus_len < 5) return;
   const uint8_t *b = p->opus;
   uint32_t nonce = (uint32_t)b[1] << 24 | (uint32_t)b[2] << 16 | (uint32_t)b[3] << 8 | b[4];
   if (b[0] == GV_PROBE_PING && p->opus_len == 5 && e->n_pongs < GV_PINGS) {
     e->pong_nonce[e->n_pongs] = nonce;
-    e->pong_at[e->n_pongs++] = e->now_ms;
+    e->pong_at[e->n_pongs++] = at;
     return;
   }
   if (b[0] != GV_PROBE_PONG || p->opus_len != 7) return;
   for (int i = 0; i < GV_PINGS; i++) {
     if (e->ping_nonce[i] != nonce || !nonce) continue;
-    float rtt = (float)(e->now_ms - e->ping_at[i] - ((b[5] << 8) | b[6]) / 10.0);
+    float rtt = (float)(at - e->ping_at[i] - ((b[5] << 8) | b[6]) / 10.0);
     int slot = -1;
     for (int k = 0; k < GV_MAX_SENDERS && slot < 0; k++)
       if (atomic_load(&e->rtt_id[k]) == sender) slot = k;
@@ -266,12 +287,12 @@ void gv_engine_capture(gv_engine *e, const float *in, size_t frames, int channel
   }
 }
 
-void gv_engine_receive(gv_engine *e, const uint8_t *bytes, size_t len) {
+static void receive_at(gv_engine *e, const uint8_t *bytes, size_t len, double at) {
   uint32_t id;
   gv_packet p;
   if (gv_read_forwarded(bytes, len, &id, &p) != 0) return;
   if (p.flags & GV_FLAG_PROBE) {
-    heard_probe(e, id, &p);
+    heard_probe(e, id, &p, at);
     return;
   }
   gv_sender *s = NULL, *free_slot = NULL;
@@ -294,6 +315,8 @@ void gv_engine_receive(gv_engine *e, const uint8_t *bytes, size_t len) {
   gv_jitter_push(&s->jitter, &p, e->now_ms);
 }
 
+void gv_engine_receive(gv_engine *e, const uint8_t *bytes, size_t len) { receive_at(e, bytes, len, e->clock()); }
+
 /* One frame from a sender's jitter buffer into its pending stereo samples. */
 static void pull_frame(gv_sender *s, double now_ms) {
   gv_packet p;
@@ -315,6 +338,7 @@ int gv_engine_queue(gv_engine *e, const uint8_t *bytes, size_t len) {
   if (len > GV_QUEUE_BYTES || head - tail >= GV_QUEUE_SLOTS) return -1;
   memcpy(e->queue[head % GV_QUEUE_SLOTS], bytes, len);
   e->queue_len[head % GV_QUEUE_SLOTS] = (uint16_t)len;
+  e->queue_at[head % GV_QUEUE_SLOTS] = e->clock();
   atomic_store_explicit(&e->queue_head, head + 1, memory_order_release);
   return 0;
 }
@@ -325,6 +349,7 @@ int gv_engine_queue_local(gv_engine *e, const uint8_t *bytes, size_t len) {
   if (len > GV_QUEUE_BYTES || head - tail >= GV_LOCAL_SLOTS) return -1;
   memcpy(e->local[head % GV_LOCAL_SLOTS], bytes, len);
   e->local_len[head % GV_LOCAL_SLOTS] = (uint16_t)len;
+  e->local_at[head % GV_LOCAL_SLOTS] = e->clock();
   atomic_store_explicit(&e->local_head, head + 1, memory_order_release);
   return 0;
 }
@@ -332,12 +357,12 @@ int gv_engine_queue_local(gv_engine *e, const uint8_t *bytes, size_t len) {
 void gv_engine_render(gv_engine *e, float *out, size_t frames) {
   unsigned head = atomic_load_explicit(&e->queue_head, memory_order_acquire);
   for (unsigned t = atomic_load_explicit(&e->queue_tail, memory_order_relaxed); t != head; t++) {
-    gv_engine_receive(e, e->queue[t % GV_QUEUE_SLOTS], e->queue_len[t % GV_QUEUE_SLOTS]);
+    receive_at(e, e->queue[t % GV_QUEUE_SLOTS], e->queue_len[t % GV_QUEUE_SLOTS], e->queue_at[t % GV_QUEUE_SLOTS]);
     atomic_store_explicit(&e->queue_tail, t + 1, memory_order_release);
   }
   head = atomic_load_explicit(&e->local_head, memory_order_acquire);
   for (unsigned t = atomic_load_explicit(&e->local_tail, memory_order_relaxed); t != head; t++) {
-    gv_engine_receive(e, e->local[t % GV_LOCAL_SLOTS], e->local_len[t % GV_LOCAL_SLOTS]);
+    receive_at(e, e->local[t % GV_LOCAL_SLOTS], e->local_len[t % GV_LOCAL_SLOTS], e->local_at[t % GV_LOCAL_SLOTS]);
     atomic_store_explicit(&e->local_tail, t + 1, memory_order_release);
   }
   memset(out, 0, frames * 2 * sizeof(float));
