@@ -61,6 +61,8 @@ typedef struct {
   gv_send_fn send;
   void *user;
   double now_ms;
+  /* Wall time in ms for the round trips, since now_ms only moves once a device period. Tests swap it. */
+  double (*clock)(void);
   gv_sender senders[GV_MAX_SENDERS];
   /* Who is heard speaking, one sender id or 0 per slot, for another thread to read. */
   atomic_uint speaking[GV_MAX_SENDERS];
@@ -86,9 +88,11 @@ typedef struct {
   /* One producer (the network thread), one consumer (render, on the audio thread). */
   uint8_t queue[GV_QUEUE_SLOTS][GV_QUEUE_BYTES];
   uint16_t queue_len[GV_QUEUE_SLOTS];
+  double queue_at[GV_QUEUE_SLOTS];
   atomic_uint queue_head, queue_tail;
   uint8_t local[GV_LOCAL_SLOTS][GV_QUEUE_BYTES];
   uint16_t local_len[GV_LOCAL_SLOTS];
+  double local_at[GV_LOCAL_SLOTS];
   atomic_uint local_head, local_tail;
 } gv_engine;
 
