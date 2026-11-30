@@ -39,6 +39,14 @@ const GROW_NEAR = 0.08;
 /** Over this much viewer loss the first cut of a bad spell goes deeper, by half the loss: a full link loses far more. */
 const HEAVY_LOSS = 0.1;
 
+/** A keyframe asked mid-stream goes at this share of the target: at the full rate it overflows the queue that lost a frame. */
+const KEYFRAME_SHARE = 0.25;
+
+/** The bitrate for one keyframe asked mid-stream, `keyframe_bitrate` in client-rs's video_rate.rs. */
+export function keyframeBitrate(target: number, min: number): number {
+  return Math.max(min, target * KEYFRAME_SHARE);
+}
+
 /** `RateControl` in client-rs's video_rate.rs, number for number, with the browser's own QUIC stats on top. */
 export class RateControl {
   private last: LinkSample | null = null;
