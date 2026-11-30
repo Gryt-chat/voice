@@ -31,6 +31,15 @@ static size_t held_len[64];
 static int held_due[64], n_held, block_no;
 static double block_clock(void) { return block_no * BLOCK * 1000.0 / SR; }
 
+#define PERIOD 960
+static gv_engine deep;
+static void to_deep(void *user, const uint8_t *packet, size_t len) {
+  (void)user;
+  uint8_t forwarded[4 + GV_HEADER_BYTES + GV_MAX_OPUS_BYTES] = {0, 0, 0, 5};
+  memcpy(forwarded + 4, packet, len);
+  gv_engine_receive(&deep, forwarded, len + 4);
+}
+
 static void delayed(void *user, const uint8_t *packet, size_t len) {
   (void)user;
   if (len > GV_HEADER_BYTES + 16 || n_held == 64) return;
@@ -219,7 +228,19 @@ int main(void) {
   double want = 2 * DELAY_BLOCKS * BLOCK * 1000.0 / SR;
   assert(fabs(rtt[0] - want) < 0.1);
   gv_engine_destroy(&far);
-  printf("native engine ok: a beep through capture and render in %.1f ms with no network, at %.2f; a one-sided mic sent in both ears; real stereo kept apart (right %.3f); muted sends nothing; speaking named and cleared; levels about -9 dB for a 0.5 beep, the mic silent when muted; per-sender volume; round trips measured to a tenth of a ms of a known delay\n",
-         delay_ms, peak, right);
+  assert(gv_engine_init(&deep, &off, 192000, 256000, to_deep, NULL) == 0);
+  static float hum[PERIOD], played[PERIOD * 2];
+  for (int i = 0; i < PERIOD; i++) hum[i] = 0.1f * sinf(2 * (float)M_PI * 440 * i / SR);
+  gv_engine_capture(&deep, hum, PERIOD, 1);
+  for (int t = 0; t < 30 * SR / PERIOD; t++) {
+    gv_engine_capture(&deep, hum, PERIOD, 1);
+    gv_engine_render(&deep, played, PERIOD);
+  }
+  float deep_ms[GV_MAX_SENDERS];
+  assert(gv_engine_buffered(&deep, ids, deep_ms, GV_MAX_SENDERS) == 1 && deep_ms[0] < 10);
+  assert(gv_engine_concealed(&deep, ids, made_up, GV_MAX_SENDERS) == 1 && made_up[0] == 0);
+  gv_engine_destroy(&deep);
+  printf("native engine ok: a beep through capture and render in %.1f ms with no network, at %.2f; a one-sided mic sent in both ears; real stereo kept apart (right %.3f); muted sends nothing; speaking named and cleared; levels about -9 dB for a 0.5 beep, the mic silent when muted; per-sender volume; round trips measured to a tenth of a ms of a known delay; a buffer started a device period deep drains to %.1f ms\n",
+         delay_ms, peak, right, deep_ms[0]);
   return 0;
 }

@@ -43,6 +43,7 @@ void gv_jitter_push(gv_jitter *j, const gv_packet *p, double arrival_ms);
 /* Called once a frame. On GV_PULL_PACKET, *out points at a copy that stays valid until the next push. */
 gv_pull_kind gv_jitter_pull(gv_jitter *j, gv_packet *out);
 double gv_jitter_target_ms(const gv_jitter *j);
+void gv_jitter_drop(gv_jitter *j);
 double gv_jitter_depth_ms(const gv_jitter *j);
 
 #endif

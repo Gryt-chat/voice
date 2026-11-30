@@ -85,6 +85,13 @@ static void take(gv_jitter *j, gv_slot *s) {
   j->queued--;
 }
 
+void gv_jitter_drop(gv_jitter *j) {
+  gv_slot *s = slot(j, j->next);
+  if (s) take(j, s);
+  j->next++;
+  j->stats.drained++;
+}
+
 gv_pull_kind gv_jitter_pull(gv_jitter *j, gv_packet *out) {
   if (!j->has_next) return GV_PULL_SILENCE;
   double target = gv_jitter_target_ms(j);
@@ -97,10 +104,7 @@ gv_pull_kind gv_jitter_pull(gv_jitter *j, gv_packet *out) {
   double excess = gv_jitter_depth_ms(j) - target;
   j->over = excess > DRAIN_EXCESS_FRAMES * j->frame_ms ? j->over + 1 : 0;
   if (j->over >= DRAIN_AFTER_PULLS) {
-    gv_slot *s = slot(j, j->next);
-    if (s) take(j, s);
-    j->next++;
-    j->stats.drained++;
+    gv_jitter_drop(j);
     j->over = 0;
   }
 

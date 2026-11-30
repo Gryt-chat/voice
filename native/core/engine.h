@@ -32,6 +32,8 @@ typedef struct {
   double last_speaking_ms;
   gv_jitter jitter;
   OpusDecoder *decoder;
+  double spare_ms;
+  uint32_t spare_trouble;
   float pending[GV_FRAME * 2 * 2];
   size_t pending_frames;
 } gv_sender;
