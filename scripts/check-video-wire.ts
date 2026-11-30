@@ -159,10 +159,13 @@ assert.deepEqual([...demandRequest(5, 1, { width: 1280, height: 720, fps: 30, lo
 const back = new Uint8Array(4 + VIDEO_HEADER);
 back.set(demandRequest(0, 1, { width: 640, height: 360, fps: 30 }), 4);
 back[4 + 3] = 2;
-assert.deepEqual(readForwardedVideo(back), { kind: "demand", track: 1, watchers: 2, demand: { width: 640, height: 360, fps: 30, loss: 0, delay: 0 } });
+assert.deepEqual(readForwardedVideo(back), { kind: "demand", track: 1, watchers: 2, demand: { width: 640, height: 360, fps: 30, loss: 0, delay: 0, rate: 0 } });
+assert.deepEqual([...demandRequest(5, 1, { width: 1280, height: 720, fps: 30, loss: 10 / 255, delay: 12, rate: 1950 }).subarray(VIDEO_HEADER)], [0, 0, 7, 158]);
+const rated = new Uint8Array([0, 0, 0, 0, 3, 4, 1, 2, 0, 0, 7, 158, 5, 0, 4, 56, 0, 60, 40, 3]);
+assert.deepEqual(readForwardedVideo(rated), { kind: "demand", track: 1, watchers: 2, demand: { width: 1280, height: 1080, fps: 60, loss: 40 / 255, delay: 12, rate: 1950 } });
 
 // The sender's rate, as client-rs's rate_control_matches_the_web_sender, number for number: 6 Mbit/s goes.
-type Viewer = { loss: number; delay: number } | undefined;
+type Viewer = { loss: number; delay: number; rate?: number } | undefined;
 const link = (at: number, mbit: number, viewer?: Viewer) =>
   ({ at, bytesSent: (mbit * 1e6 * at) / 8000, packetsSent: at, packetsLost: 0, smoothedRtt: 20, minRtt: 10, dropped: 0, viewer });
 const run = (rc: RateControl, steps: [number, Viewer, number, string][]) => {
@@ -189,6 +192,11 @@ run(new RateControl(5.5e6, 3e5, 8e6), [
   [5250, undefined, 6_749_047.872, "grew more than 8% a second near the rate cut from"],
   [5500, undefined, 7_044_009.7868800005, "didn't grow as usual past the rate cut from"],
 ]);
+run(new RateControl(6e6, 3e5, 8e6), [
+  [0, undefined, 6e6, "first reading"],
+  [250, { loss: 0, delay: 120, rate: 9e6 }, 4_488_000, "cut from more than went"],
+  [2000, { loss: 0, delay: 120, rate: 2e6 }, 1_496_000, "didn't cut from what the slowest viewer received"],
+]);
 const rtt = new RateControl(8e6, 3e5, 8e6);
 rtt.update(link(0, 6));
 const byRtt = rtt.update({ ...link(250, 6), smoothedRtt: 120 });
@@ -198,27 +206,27 @@ assert.ok(byRtt < 6e6 && byRtt > 4e6, `the browser's own queueing cut to ${byRtt
 const tally = new Tally();
 assert.equal(tally.tick(0), null);
 for (let i = 0; i < 90; i++) {
-  tally.received();
-  tally.arrived(7_000_000 + i * 10_000, i * 10 + (i >= 45 ? 20 : 0));
+  tally.received(1000);
+  tally.arrived(7_000_000 + i * 10_000, 1000, i * 10 + (i >= 45 ? 20 : 0));
 }
 tally.resent(9);
-const sent = (r: Viewer | null) => r && [Math.round(r.loss * 255), Math.round(r.delay / 4)];
+const sent = (r: Viewer | null) => r && [Math.round(r.loss * 255), Math.round(r.delay / 4), r.rate];
 assert.equal(tally.tick(500), null, "inside the second");
-assert.deepEqual(sent(tally.tick(1000)), [26, 3], "10% asked again, 10 ms behind");
-tally.received();
-assert.deepEqual(sent(tally.tick(1000 + FAST_TICK_MS)), [0, 0], "waited a second after a lossy one");
-tally.received();
+assert.deepEqual(sent(tally.tick(1000)), [26, 3, 800], "10% asked again, 10 ms behind, 1000 bytes in 10 ms");
+tally.received(1000);
+assert.deepEqual(sent(tally.tick(1000 + FAST_TICK_MS)), [0, 0, 800], "waited a second after a lossy one");
+tally.received(1000);
 assert.equal(tally.tick(1000 + FAST_TICK_MS * 2), null, "hurried after a clean one");
-assert.deepEqual(sent(tally.tick(2000 + FAST_TICK_MS)), [0, 0], "a second after the clean one");
+assert.deepEqual(sent(tally.tick(2000 + FAST_TICK_MS)), [0, 0, 800], "a second after the clean one");
 assert.equal(tally.tick(4000), null, "nothing came");
 
 // As client-rs's a_queue_starting_to_build_is_reported_at_once: 6 and 7 come 30 and 40 ms late, 4 alone 50 ms late.
 const early = new Tally();
 assert.equal(early.tick(0), null);
 [0, 0, 0, 0, 50, 0, 30, 40].forEach((late, i) => {
-  early.received();
-  early.arrived(i * 10_000, i * 10 + late);
-  assert.deepEqual(sent(early.tick(100 + i)), i === 7 ? [0, 10] : null, `frame ${i}`);
+  early.received(1000);
+  early.arrived(i * 10_000, 1000, i * 10 + late);
+  assert.deepEqual(sent(early.tick(100 + i)), i === 7 ? [0, 10, 400] : null, `frame ${i}`);
 });
 assert.equal(early.tick(200), null, "fast now, and not due");
 

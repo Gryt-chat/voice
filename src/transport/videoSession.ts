@@ -98,7 +98,9 @@ export async function startVideoTransport(o: {
     if (got.kind === "demand") {
       const s = senders.get(got.track);
       if (!s) return;
-      viewer = { loss: Math.max(viewer?.loss ?? 0, got.demand.loss ?? 0), delay: Math.max(viewer?.delay ?? 0, got.demand.delay ?? 0) };
+      const rate = (got.demand.rate ?? 0) * 1000;
+      const low = viewer?.rate ?? 0;
+      viewer = { loss: Math.max(viewer?.loss ?? 0, got.demand.loss ?? 0), delay: Math.max(viewer?.delay ?? 0, got.demand.delay ?? 0), rate: rate > 0 && low > 0 ? Math.min(rate, low) : rate || low };
       s.sender.pause(got.watchers === 0);
       s.wanted = got.watchers > 0 ? got.demand : null;
       s.sender.setOptions(applied(s));
@@ -118,10 +120,10 @@ export async function startVideoTransport(o: {
       void r.stream.then((stream) => receivers.get(k)?.r === r && o.onStream(sender, head.track, stream), (e) => console.warn("[video] receive", e));
     }
     rx.layers.received();
-    rx.tally.received();
+    rx.tally.received(got.piece.length);
     const now = performance.now();
     const { tally } = rx;
-    for (const f of assembler.push(sender, got.piece, now, (stamp) => tally.arrived(stamp, now))) rx.r.push(f);
+    for (const f of assembler.push(sender, got.piece, now, (stamp) => tally.arrived(stamp, got.piece.length, now))) rx.r.push(f);
   });
 
   const poll = setInterval(() => {
@@ -140,7 +142,7 @@ export async function startVideoTransport(o: {
   const hello = setInterval(() => pipe.send(keyframeRequest(0, 0)), HELLO_MS);
   // Chromium 144 has no WebTransport.getStats(); then only our own byte count and what viewers report are known.
   let sentBytes = 0;
-  let viewer: { loss: number; delay: number } | undefined;
+  let viewer: { loss: number; delay: number; rate: number } | undefined;
   const sendPiece = (piece: Uint8Array) => {
     sentBytes += piece.length;
     pipe.send(piece);
