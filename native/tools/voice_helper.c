@@ -82,9 +82,12 @@ static int unbase64(const char *in, uint8_t *out, int max) {
   return n;
 }
 
-static gv_share *share;
-static OpusEncoder *share_encoder;
-static uint16_t share_seq;
+#define MAX_SHARES 8
+static struct {
+  gv_share *capture;
+  OpusEncoder *encoder;
+  uint16_t seq;
+} shares[MAX_SHARES];
 /* Music and film rather than a voice, so the top of what the stereo path sends. */
 #define SHARE_BITRATE 256000
 
@@ -101,37 +104,46 @@ static void base64(const uint8_t *in, int n, char *out) {
   *out = 0;
 }
 
-/* sp <seq> <opus>: one 2.5 ms frame of the share's sound, for the app to send on. */
+/* sp <seq> <opus> [n]: one 2.5 ms frame of the n'th capture's sound, 0 when n is left out, for the app to send on. */
 static void share_frame(void *user, const float *stereo, int frames) {
-  (void)user;
+  int n = (int)(intptr_t)user;
   uint8_t opus[GV_MAX_OPUS_BYTES];
   char text[GV_MAX_OPUS_BYTES * 4 / 3 + 8];
-  int len = gryt_encode(share_encoder, stereo, frames, opus, sizeof opus);
+  int len = gryt_encode(shares[n].encoder, stereo, frames, opus, sizeof opus);
   if (len <= 0) return;
   base64(opus, len, text);
   OUT_LOCK();
-  printf("sp %u %s\n", share_seq++, text);
+  if (n) printf("sp %u %s %d\n", shares[n].seq++, text, n);
+  else printf("sp %u %s\n", shares[n].seq++, text);
   fflush(stdout);
   OUT_UNLOCK();
 }
 
 static void share_off(void) {
-  gv_share_stop(share);
-  share = NULL;
-  if (share_encoder) gryt_encoder_destroy(share_encoder), share_encoder = NULL;
+  for (int n = 0; n < MAX_SHARES; n++) {
+    gv_share_stop(shares[n].capture);
+    shares[n].capture = NULL;
+    if (shares[n].encoder) gryt_encoder_destroy(shares[n].encoder), shares[n].encoder = NULL;
+  }
 }
 
-/* share include|exclude <pid>, or share off: the sound of one process tree, or of everything but one. */
+/* share include <pid>..., share exclude <pid>, or share off. Each included pid's tree is a capture of its own, tagged by
+   its place in the list; the reply counts those that started. */
 static void sharing(char *rest) {
-  char *mode = strtok(rest, " "), *pid = strtok(NULL, " ");
+  char *mode = strtok(rest, " ");
+  int include = mode && !strcmp(mode, "include"), started = 0;
   share_off();
-  if (mode && pid && strcmp(mode, "off")) {
-    share_encoder = gryt_encoder_create(48000, 2, GV_OPUS_RESTRICTED_LOWDELAY, SHARE_BITRATE, 5);
-    if (share_encoder) share = gv_share_start(strtoul(pid, NULL, 10), !strcmp(mode, "include"), GV_FRAME, share_frame, NULL);
-    if (!share) share_off();
+  for (int n = 0; mode && strcmp(mode, "off") && n < (include ? MAX_SHARES : 1); n++) {
+    char *pid = strtok(NULL, " ");
+    if (!pid) break;
+    shares[n].encoder = gryt_encoder_create(48000, 2, GV_OPUS_RESTRICTED_LOWDELAY, SHARE_BITRATE, 5);
+    if (shares[n].encoder)
+      shares[n].capture = gv_share_start(strtoul(pid, NULL, 10), include, GV_FRAME, share_frame, (void *)(intptr_t)n);
+    if (shares[n].capture) started++;
+    else if (shares[n].encoder) gryt_encoder_destroy(shares[n].encoder), shares[n].encoder = NULL;
   }
   OUT_LOCK();
-  printf("share %d\n", share != NULL);
+  printf("share %d\n", started);
   fflush(stdout);
   OUT_UNLOCK();
 }
