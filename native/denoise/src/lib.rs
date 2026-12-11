@@ -1,5 +1,5 @@
-// DeepFilterNet3 low latency for the mic, as C calls on a buffer of any length.
-// Output runs one hop (480 samples, 10 ms) behind the input, on top of the model's own 10 ms.
+// DeepFilterNet3 for the mic, as C calls on a buffer of any length.
+// Output runs one hop (480 samples, 10 ms) behind the input, on top of the model's own 30 ms.
 use df::tract::{DfParams, DfTract, ReduceMask, RuntimeParams};
 use ndarray::{ArrayView2, ArrayViewMut2};
 use std::collections::VecDeque;
@@ -41,5 +41,13 @@ pub unsafe extern "C" fn gv_denoise_process(d: *mut Denoiser, buf: *mut f32, n: 
             d.input.clear();
         }
         *x = d.output.pop_front().unwrap_or(0.);
+    }
+}
+
+// d from gv_denoise_new; drops the model and its buffers.
+#[no_mangle]
+pub unsafe extern "C" fn gv_denoise_free(d: *mut Denoiser) {
+    if !d.is_null() {
+        drop(Box::from_raw(d));
     }
 }

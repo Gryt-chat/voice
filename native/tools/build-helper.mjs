@@ -50,7 +50,7 @@ function buildDenoise() {
     execFileSync("curl", ["-sSfL", "-o", tgz, `https://codeload.github.com/Rikorose/DeepFilterNet/tar.gz/${commit}`], { stdio: "inherit" });
     if (createHash("sha256").update(readFileSync(tgz)).digest("hex") !== sha) throw new Error("DeepFilterNet tarball sha256 mismatch");
     execFileSync("tar", ["xzf", tgz, "-C", src, "--strip-components=1",
-      `DeepFilterNet-${commit}/libDF`, `DeepFilterNet-${commit}/models/DeepFilterNet3_ll_onnx.tar.gz`]);
+      `DeepFilterNet-${commit}/libDF`, `DeepFilterNet-${commit}/models/DeepFilterNet3_onnx.tar.gz`]);
   }
   const target = join(dirname(opus), "denoise-target");
   const triples = process.platform === "darwin" ? ["aarch64-apple-darwin", "x86_64-apple-darwin"] : [null];
