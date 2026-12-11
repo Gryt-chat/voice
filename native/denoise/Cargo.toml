@@ -1,0 +1,18 @@
+[package]
+name = "gryt_denoise"
+version = "0.1.0"
+edition = "2021"
+license = "AGPL-3.0-only"
+publish = false
+
+[lib]
+path = "src/lib.rs"
+crate-type = ["staticlib"]
+
+[dependencies]
+# libDF from the pinned DeepFilterNet commit that build-helper.mjs unpacks into native/build.
+deep_filter = { path = "../build/dfn-src/libDF", default-features = false, features = ["tract", "default-model-ll"] }
+ndarray = "0.15"
+
+[profile.release]
+codegen-units = 1

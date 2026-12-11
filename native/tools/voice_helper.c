@@ -182,9 +182,28 @@ static void parse_effects(char *rest) {
     if (!tok) return;
     v[i] = atof(tok);
   }
+  gv_effect_settings was = effects;
   effects = (gv_effect_settings){v[0], v[1], v[2], v[3], (int)v[4], v[5], (int)v[6], v[7], (int)v[8]};
+#ifdef GV_DENOISE
+  effects.denoiser = was.denoiser;
+#else
+  (void)was;
+#endif
   if (voice) gv_voice_set_effects(voice, &effects);
   if (monitor) gv_voice_set_effects(monitor, &effects);
+}
+
+/* denoise 0|1: noise reduction on the mic. A helper built without GV_DENOISE has none and ignores it. */
+static void denoising(const char *rest) {
+#ifdef GV_DENOISE
+  static void *denoiser;
+  if (atoi(rest) && !denoiser) denoiser = gv_denoise_new();
+  effects.denoiser = atoi(rest) ? denoiser : NULL;
+  if (voice) gv_voice_set_effects(voice, &effects);
+  if (monitor) gv_voice_set_effects(monitor, &effects);
+#else
+  (void)rest;
+#endif
 }
 
 /* start <session> <key> <period> <addr>... [ws://.../audio-ws?ticket=...]: the room_joined offer's udp part, and
@@ -260,6 +279,7 @@ static void command(char *line) {
   } else if (!strcmp(line, "sending") && voice) gv_voice_set_sending(voice, atoi(rest));
   else if (!strcmp(line, "output") && active()) gv_voice_set_output_gain(active(), (float)atof(rest));
   else if (!strcmp(line, "effects")) parse_effects(rest);
+  else if (!strcmp(line, "denoise")) denoising(rest);
   else if (!strcmp(line, "monitor")) monitoring(rest);
   else if (!strcmp(line, "bitrate")) {
     bitrate = atoi(rest);

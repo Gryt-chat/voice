@@ -44,6 +44,9 @@
     "native/tools/share_capture.c",
     "native/tools/share_capture.h",
     "native/tools/build-helper.mjs",
+    "native/denoise/Cargo.toml",
+    "native/denoise/Cargo.lock",
+    "native/denoise/src",
     "native/vendor",
     "native/build/opus-src",
     "codec/opus/shim.c"
@@ -96,6 +99,7 @@
     "check-native-core": "node scripts/check-native-core.ts",
     "check-native-jitter": "node scripts/check-native-jitter.ts",
     "check-native-effects": "node scripts/check-native-effects.ts",
+    "check-native-denoise": "node scripts/check-native-denoise.ts",
     "check-native-opus": "node scripts/check-native-opus.ts",
     "check-native-engine": "node scripts/check-native-engine.ts",
     "check-native-device": "node scripts/check-native-device.ts",
