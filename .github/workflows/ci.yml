@@ -184,6 +184,9 @@ jobs:
         run: npm run check-native-net
       - name: Build the desktop's voice helper and check its protocol
         run: npm run check-voice-helper
+      # The opt-in DeepFilterNet build (GRYT-2675): it links on Linux and white noise comes out 10 dB quieter.
+      - name: Check the helper's noise reduction
+        run: npm run check-native-denoise
 
       # The own transport's effects run sample by sample: none may delay a sound (GRYT-1819).
       - name: Check the microphone effects add no delay

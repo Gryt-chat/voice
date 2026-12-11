@@ -41,6 +41,8 @@ const arch = process.platform === "darwin" ? ["-arch", "arm64", "-arch", "x86_64
 const denoise = process.env.GRYT_VOICE_DENOISE === "1" ? ["-DGV_DENOISE", buildDenoise()] : [];
 
 function buildDenoise() {
+  // The Rust objects and the helper link have to agree on it, or ld warns for every tract object. 13.0 is the app's floor.
+  if (process.platform === "darwin") process.env.MACOSX_DEPLOYMENT_TARGET ??= "13.0";
   const commit = "7b14b895fe7fc42cab72b4a4c1e49c982bd6404b";
   const sha = "60ddfcd8a4b62b78e95c59707a9c9bd6df74f09d72db41abad8987c67f2a680a";
   const src = join(dirname(opus), "dfn-src");
