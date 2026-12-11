@@ -1,5 +1,5 @@
 // Noise reduction (native/denoise) through the mic effects, and the helper linking it. Needs cargo, and on a Mac
-// both Rust targets; the first run downloads DeepFilterNet's source, about 100 MB.
+// both Rust targets; the first run downloads DeepFilterNet's libDF and model, about 8 MB.
 import { execFileSync } from "node:child_process";
 import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
