@@ -80,6 +80,8 @@ typedef struct {
   uint32_t ping_nonce[GV_PINGS], pong_nonce[GV_PINGS], rng;
   double ping_at[GV_PINGS], pong_at[GV_PINGS], probe_at;
   int next_ping, n_pongs;
+  /* Pongs owed to other members, as a token bucket: a flood of pings can't fill our send budget. */
+  double pong_tokens, pong_refill_ms;
   atomic_uint rtt_id[GV_MAX_SENDERS];
   _Atomic float rtt_ms[GV_MAX_SENDERS];
   /* The mic as sent, after the effects: silent when muted or gated. */

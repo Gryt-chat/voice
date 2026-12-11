@@ -16,7 +16,8 @@
 #include <time.h>
 #include <unistd.h>
 
-#include "../core/net.h"
+/* net.c itself, so the test can wind the send counter on to its end. */
+#include "../core/net.c"
 #include "../core/seal.h"
 
 #define SR 48000
@@ -24,6 +25,7 @@
 static const uint8_t KEY[32] = {1, 2, 3};
 static int sfu_fd;
 static volatile int sfu_stop, keep_alives, ws_conns, ws_keep_alives, ws_pongs;
+static volatile uint32_t top_counter;
 static int ws_fd;
 
 static void *fake_sfu(void *arg) {
@@ -39,7 +41,9 @@ static void *fake_sfu(void *arg) {
     uint32_t session;
     uint8_t *secret;
     size_t secret_len;
+    uint32_t c = (uint32_t)buf[4] << 24 | (uint32_t)buf[5] << 16 | (uint32_t)buf[6] << 8 | buf[7];
     if (gv_open(KEY, GV_TO_SFU, buf, (size_t)got, GV_HEADER_BYTES, &replay, &session, &secret, &secret_len) != 0) continue;
+    if (c > top_counter) top_counter = c;
     uint8_t clear[4 + GV_HEADER_BYTES] = {0, 0, 0, 7};
     memcpy(clear + 4, buf + GV_SEAL_PREFIX, GV_HEADER_BYTES);
     /* The Rust SFU answers a keep-alive with an empty packet from sender 0. */
@@ -175,6 +179,12 @@ int main(void) {
   /* Past the 2 s UDP gets: it answered, so /audio-ws is never dialled. */
   nanosleep(&(struct timespec){1, 500000000L}, NULL);
   assert(ws_conns == 0 && gv_net_chosen(net) == 1);
+  /* The last counter goes out once; after it nothing is sealed and the route reads as lost. */
+  atomic_store(&net->counter, UINT32_MAX - 1);
+  static const uint8_t header[GV_HEADER_BYTES] = {0};
+  for (int i = 0; i < 3; i++) engine.send(engine.user, header, sizeof header);
+  nanosleep(&(struct timespec){0, 300000000L}, NULL);
+  assert(top_counter == UINT32_MAX && atomic_load(&net->counter) == UINT32_MAX && gv_net_chosen(net) == -1);
   gv_net_close(net);
 
   static gv_engine blocked;

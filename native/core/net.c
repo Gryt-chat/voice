@@ -59,7 +59,7 @@ struct gv_net {
   struct sockaddr_storage addrs[MAX_ADDRS];
   gv_socklen addr_len[MAX_ADDRS];
   int n_addrs;
-  atomic_int chosen, stop, on_ws;
+  atomic_int chosen, stop, on_ws, spent;
   /* Tried once: the ticket in it is single use. Freed only on close, since the audio thread may be sending. */
   char ws_url[1024];
   gv_ws *ws;
@@ -137,8 +137,16 @@ static void send_packet(void *user, const uint8_t *packet, size_t len) {
     gv_ws_send(n->ws, packet, len);
     return;
   }
+  uint32_t c = atomic_load(&n->counter);
+  /* The last counter is the last nonce under this key: past it, go quiet and show no route until a rejoin. */
+  do {
+    if (c == UINT32_MAX) {
+      atomic_store(&n->spent, 1);
+      return;
+    }
+  } while (!atomic_compare_exchange_weak(&n->counter, &c, c + 1));
   uint8_t out[GV_SEAL_PREFIX + GV_QUEUE_BYTES + GV_TAG_BYTES];
-  size_t sealed = gv_seal(n->key, GV_TO_SFU, n->session, atomic_fetch_add(&n->counter, 1) + 1, packet, GV_HEADER_BYTES,
+  size_t sealed = gv_seal(n->key, GV_TO_SFU, n->session, c + 1, packet, GV_HEADER_BYTES,
                           packet + GV_HEADER_BYTES, len - GV_HEADER_BYTES, out, sizeof out);
   if (!sealed) return;
   int chosen = atomic_load(&n->chosen);
@@ -284,6 +292,7 @@ gv_net *gv_net_open(gv_engine *engine, const char *const *addrs, int n_addrs, ui
   atomic_init(&n->chosen, -1);
   atomic_init(&n->stop, 0);
   atomic_init(&n->on_ws, 0);
+  atomic_init(&n->spent, 0);
   if (ws_url) snprintf(n->ws_url, sizeof n->ws_url, "%s", ws_url);
   n->opened_ms = now_ms();
   for (int i = 0; i < n_addrs && n->n_addrs < MAX_ADDRS; i++)
@@ -318,5 +327,6 @@ void gv_net_close(gv_net *n) {
 
 int gv_net_chosen(const gv_net *n) {
   gv_net *m = (gv_net *)n;
+  if (atomic_load(&m->spent)) return -1;
   return atomic_load(&m->on_ws) ? m->n_addrs : atomic_load(&m->chosen);
 }

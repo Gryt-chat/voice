@@ -113,9 +113,49 @@ static void scope_holds_the_newest(void) {
   gv_engine_destroy(&e);
 }
 
+/* Pongs to members come at most 10 a second, as a bucket that starts full; the SFU's own pings, from sender 0, always. */
+static int pongs;
+static double ping_clock_ms;
+static double ping_clock(void) { return ping_clock_ms; }
+static void count_pongs(void *user, const uint8_t *packet, size_t len) {
+  (void)user;
+  pongs += len == GV_HEADER_BYTES + 7 && (packet[1] & GV_FLAG_PROBE) && packet[GV_HEADER_BYTES] == 2;
+}
+
+static int pings_answered(gv_engine *e, uint32_t sender, int n) {
+  static float quiet[BLOCK];
+  uint8_t ping[4 + GV_HEADER_BYTES + 5] = {(uint8_t)(sender >> 24), (uint8_t)(sender >> 16), (uint8_t)(sender >> 8), (uint8_t)sender};
+  uint8_t body[5] = {1, 0, 0, 0, 1};
+  gv_packet p = {GV_FLAG_PROBE, 0, 0, body, sizeof body};
+  assert(gv_write_packet(&p, ping + 4, sizeof ping - 4) == GV_HEADER_BYTES + 5);
+  int before = pongs;
+  for (int i = 0; i < n; i++) {
+    gv_engine_receive(e, ping, sizeof ping);
+    gv_engine_capture(e, quiet, BLOCK, 1);
+  }
+  return pongs - before;
+}
+
+static void pongs_are_capped(void) {
+  static gv_engine e;
+  gv_effect_settings off = {100, 0, 200, 0.8, 0, -20, 0, 50, 0};
+  assert(gv_engine_init(&e, &off, 192000, 256000, count_pongs, NULL) == 0);
+  e.clock = ping_clock;
+  gv_engine_set_sending(&e, 0);
+  ping_clock_ms = 5000;
+  assert(pings_answered(&e, 9, 100) == 10);
+  assert(pings_answered(&e, 0, 50) == 50);
+  ping_clock_ms += 500;
+  assert(pings_answered(&e, 9, 100) == 5);
+  ping_clock_ms += 10000;
+  assert(pings_answered(&e, 9, 100) == 10);
+  gv_engine_destroy(&e);
+}
+
 int main(void) {
   static float l[SR], r[SR];
   bitrate_follows_setting();
+  pongs_are_capped();
   scope_holds_the_newest();
   gv_effect_settings off = {100, 0, 200, 0.8, 0, -20, 0, 50, 0};
   assert(gv_engine_init(&engine, &off, 192000, 256000, loopback, NULL) == 0);

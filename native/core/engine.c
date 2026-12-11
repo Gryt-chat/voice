@@ -11,6 +11,7 @@
 #define GV_PROBE_PING 1
 #define GV_PROBE_PONG 2
 #define GV_PROBE_EVERY_MS 1000
+#define GV_PONGS_PER_S 10
 #define SAMPLE_RATE 48000
 #define FRAME_MS (GV_FRAME * 1000.0 / SAMPLE_RATE)
 /* Two seconds of stereo after the sides last differed, so a song doesn't flip back and forth. */
@@ -64,6 +65,7 @@ int gv_engine_init(gv_engine *e, const gv_effect_settings *s, int bitrate, int s
   e->rng = (uint32_t)(uintptr_t)e ^ 0x9e3779b9u;
   /* The first ping goes with the first audio rather than a second in. */
   e->probe_at = -GV_PROBE_EVERY_MS;
+  e->pong_tokens = GV_PONGS_PER_S;
   atomic_init(&e->mic_db, -INFINITY);
   atomic_init(&e->mic_speaking, false);
   atomic_init(&e->raw_db, -INFINITY);
@@ -173,6 +175,16 @@ static void heard_probe(gv_engine *e, uint32_t sender, const gv_packet *p, doubl
   const uint8_t *b = p->opus;
   uint32_t nonce = (uint32_t)b[1] << 24 | (uint32_t)b[2] << 16 | (uint32_t)b[3] << 8 | b[4];
   if (b[0] == GV_PROBE_PING && p->opus_len == 5 && e->n_pongs < GV_PINGS) {
+    /* Sender 0 is the SFU checking our address, so a flood of peer pings can't starve it. */
+    if (sender) {
+      if (at > e->pong_refill_ms) {
+        e->pong_tokens += (at - e->pong_refill_ms) * GV_PONGS_PER_S / 1000;
+        if (e->pong_tokens > GV_PONGS_PER_S) e->pong_tokens = GV_PONGS_PER_S;
+        e->pong_refill_ms = at;
+      }
+      if (e->pong_tokens < 1) return;
+      e->pong_tokens -= 1;
+    }
     e->pong_nonce[e->n_pongs] = nonce;
     e->pong_at[e->n_pongs++] = at;
     return;
