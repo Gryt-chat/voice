@@ -38,7 +38,12 @@ const platform = process.platform === "win32"
 const arch = process.platform === "darwin" ? ["-arch", "arm64", "-arch", "x86_64"] : [];
 
 // GRYT_VOICE_DENOISE=1 adds DeepFilterNet (native/denoise), which needs cargo, and on a Mac both Rust targets.
-const denoise = process.env.GRYT_VOICE_DENOISE === "1" ? ["-DGV_DENOISE", buildDenoise()] : [];
+const denoise = process.env.GRYT_VOICE_DENOISE === "1" ? ["-DGV_DENOISE", buildDenoise(), ...denoiseLibs()] : [];
+
+// The Rust std libs the staticlib needs on Windows, from `rustc --print native-static-libs`.
+function denoiseLibs() {
+  return process.platform === "win32" ? ["-lbcrypt", "-ladvapi32", "-lntdll", "-luserenv", "-ldbghelp"] : [];
+}
 
 function buildDenoise() {
   // The Rust objects and the helper link have to agree on it, or ld warns for every tract object. 13.0 is the app's floor.
@@ -51,8 +56,9 @@ function buildDenoise() {
     mkdirSync(src, { recursive: true });
     execFileSync("curl", ["-sSfL", "-o", tgz, `https://github.com/Gryt-chat/voice/releases/download/deps-deepfilternet-7b14b895/deepfilternet-${commit.slice(0, 12)}-libdf-dfn3.tar.gz`], { stdio: "inherit" });
     if (createHash("sha256").update(readFileSync(tgz)).digest("hex") !== sha) throw new Error("DeepFilterNet tarball sha256 mismatch");
-    execFileSync("tar", ["xzf", tgz, "-C", src, "--strip-components=1",
-      `DeepFilterNet-${commit}/libDF`, `DeepFilterNet-${commit}/models/DeepFilterNet3_onnx.tar.gz`]);
+    // Relative paths: Git Bash's tar reads "C:" in an absolute path as a remote host.
+    execFileSync("tar", ["xzf", "dfn.tar.gz", "-C", "dfn-src", "--strip-components=1",
+      `DeepFilterNet-${commit}/libDF`, `DeepFilterNet-${commit}/models/DeepFilterNet3_onnx.tar.gz`], { cwd: dirname(opus) });
   }
   const target = join(dirname(opus), "denoise-target");
   const triples = process.platform === "darwin" ? ["aarch64-apple-darwin", "x86_64-apple-darwin"] : [null];
