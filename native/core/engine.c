@@ -89,6 +89,12 @@ void gv_engine_mic_input(gv_engine *e, float *raw_db, float *gate_level) {
   *gate_level = atomic_load(&e->gate_level);
 }
 
+void gv_engine_scope(gv_engine *e, float *out, int n) {
+  unsigned end = atomic_load_explicit(&e->scope_at, memory_order_acquire);
+  for (int i = 0; i < n; i++)
+    out[i] = atomic_load_explicit(&e->scope[(end - (unsigned)n + (unsigned)i) % GV_SPECTRUM_MAX], memory_order_relaxed);
+}
+
 int gv_engine_levels(gv_engine *e, uint32_t *ids, float *db, int max, float *mic_db, int *mic_speaking) {
   int n = 0;
   for (int i = 0; i < GV_MAX_SENDERS && n < max; i++) {
@@ -254,6 +260,13 @@ void gv_engine_capture(gv_engine *e, const float *in, size_t frames, int channel
     else if (differ) e->stereo_for = STEREO_HOLD_FRAMES;
     double raw = e->side == 2 ? pr : e->side == 1 ? pl : (pl > pr ? pl : pr);
     atomic_store(&e->raw_db, raw > 0 ? (float)(10 * log10(raw)) : -INFINITY);
+    float volume = e->effects.s.volume > 0 ? (float)(e->effects.s.volume / 100) : 0;
+    unsigned scope_at = atomic_load_explicit(&e->scope_at, memory_order_relaxed);
+    for (size_t i = 0; i < n; i++) {
+      float m = e->side == 1 ? left[i] : e->side == 2 ? right[i] : (left[i] + right[i]) / 2;
+      atomic_store_explicit(&e->scope[scope_at++ % GV_SPECTRUM_MAX], m * volume, memory_order_relaxed);
+    }
+    atomic_store_explicit(&e->scope_at, scope_at, memory_order_release);
     gv_effects_process(&e->effects, left, channels == 2 ? right : NULL, n);
     atomic_store(&e->gate_level, (float)e->effects.level);
     int on = atomic_load(&e->sending);

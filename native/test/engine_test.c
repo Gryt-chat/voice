@@ -100,9 +100,23 @@ static void bitrate_follows_setting(void) {
   gv_engine_destroy(&e);
 }
 
+/* The spectrum's samples: the newest, oldest first, after the volume, across the ring's wrap. */
+static void scope_holds_the_newest(void) {
+  static gv_engine e;
+  gv_effect_settings half = {50, 0, 200, 0.8, 0, -20, 0, 50, 0};
+  assert(gv_engine_init(&e, &half, 192000, 256000, NULL, NULL) == 0);
+  float in[300], out[GV_SPECTRUM_MAX];
+  for (int i = 0; i < 300; i++) in[i] = i / 1000.0f;
+  gv_engine_capture(&e, in, 300, 1);
+  gv_engine_scope(&e, out, GV_SPECTRUM_MAX);
+  for (int i = 0; i < GV_SPECTRUM_MAX; i++) assert(fabsf(out[i] - (44 + i) / 2000.0f) < 1e-6f);
+  gv_engine_destroy(&e);
+}
+
 int main(void) {
   static float l[SR], r[SR];
   bitrate_follows_setting();
+  scope_holds_the_newest();
   gv_effect_settings off = {100, 0, 200, 0.8, 0, -20, 0, 50, 0};
   assert(gv_engine_init(&engine, &off, 192000, 256000, loopback, NULL) == 0);
 

@@ -51,6 +51,9 @@ static gv_voice *monitor;
 static gv_voice *active(void) { return voice ? voice : monitor; }
 static gv_effect_settings effects = {100, 0, 200, 0.8, 0, -20, 0, 50, 0};
 static int bitrate;
+/* spectrum <fft size> <smoothing>, 0 for none: what the report's f= carries. */
+static int spectrum_size;
+static double spectrum_smoothing;
 /* The chosen devices, empty for the default. Kept across calls, so the next start uses them too. */
 static char mic[256], speaker[256];
 static volatile int quit;
@@ -263,6 +266,11 @@ static void command(char *line) {
     if (voice && bitrate > 0) gv_voice_set_bitrate(voice, bitrate);
   }
   else if (!strcmp(line, "gains")) gains(rest);
+  else if (!strcmp(line, "spectrum")) {
+    spectrum_size = atoi(rest);
+    const char *smoothing = strchr(rest, ' ');
+    spectrum_smoothing = smoothing ? atof(smoothing) : 0.8;
+  }
   else if (!strcmp(line, "devices")) devices();
   else if (!strcmp(line, "mic")) choose(mic, rest);
   else if (!strcmp(line, "speaker")) choose(speaker, rest);
@@ -274,8 +282,8 @@ static void command(char *line) {
 static double finite_db(float db) { return isfinite(db) ? db : -120; }
 
 
-/* r <route> <mic_db> <mic_speaking> l=<id>:<db>,... b=<id>:<ms>,... s=<id>,... t=<id>:<rtt ms>,...
-   w=<raw mic dB> g=<gate level> c=<id>:<frames made up>,.... The monitor reports the same line with route -1. */
+/* r <route> <mic_db> <mic_speaking> l=<id>:<db>,... b=<id>:<ms>,... s=<id>,... t=<id>:<rtt ms>,... w=<raw mic dB>
+   g=<gate level> c=<id>:<frames made up>,... and f=<hex bins> after a spectrum command. The monitor's route is -1. */
 static void report(void) {
   gv_voice *voice = active();
   if (!voice) return;
@@ -302,6 +310,10 @@ static void report(void) {
   int nc = gv_voice_concealed(voice, ids, frames, MAX_IDS);
   printf(" c=");
   for (int i = 0; i < nc; i++) printf("%s%u:%u", i ? "," : "", ids[i], frames[i]);
+  uint8_t bins[GV_SPECTRUM_MAX / 2];
+  int nf = spectrum_size ? gv_voice_mic_spectrum(voice, spectrum_size, spectrum_smoothing, bins) : 0;
+  if (nf) printf(" f=");
+  for (int i = 0; i < nf; i++) printf("%02x", bins[i]);
   printf("\n");
   fflush(stdout);
   OUT_UNLOCK();
