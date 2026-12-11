@@ -87,6 +87,9 @@ typedef struct {
   atomic_bool mic_speaking;
   /* The mic as heard, before the effects and the mute, and the 0-100 level the gate decides on. */
   _Atomic float raw_db, gate_level;
+  /* The newest mic samples after the volume, mixed as sent, for a spectrum on another thread. */
+  _Atomic float scope[GV_SPECTRUM_MAX];
+  atomic_uint scope_at;
   /* One producer (the network thread), one consumer (render, on the audio thread). */
   uint8_t queue[GV_QUEUE_SLOTS][GV_QUEUE_BYTES];
   uint16_t queue_len[GV_QUEUE_SLOTS];
@@ -126,6 +129,8 @@ int gv_engine_speaking(gv_engine *e, uint32_t *ids, int max);
 int gv_engine_levels(gv_engine *e, uint32_t *ids, float *db, int max, float *mic_db, int *mic_speaking);
 /* The mic before the effects and the mute in dBFS, and the gate's level, 0 to 100. */
 void gv_engine_mic_input(gv_engine *e, float *raw_db, float *gate_level);
+/* The newest n mic samples, oldest first, n up to GV_SPECTRUM_MAX. */
+void gv_engine_scope(gv_engine *e, float *out, int n);
 /* Every sender heard and how much of their audio is buffered, in ms, up to max. Safe from any thread. */
 int gv_engine_buffered(gv_engine *e, uint32_t *ids, float *ms, int max);
 /* Every sender that answered a ping and the measured round trip to them, in ms, up to max. Safe from any thread. */

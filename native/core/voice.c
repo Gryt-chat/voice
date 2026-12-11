@@ -12,6 +12,8 @@ struct gv_voice {
   gv_device *device;
   unsigned period;
   int hear;
+  float spectrum[GV_SPECTRUM_MAX / 2];
+  int spectrum_size;
 };
 
 /* What the SFU would do with the monitor's packets: the sender's id in front, straight back. */
@@ -39,6 +41,18 @@ fail:
 }
 
 void gv_voice_mic_input(gv_voice *v, float *raw_db, float *gate_level) { gv_engine_mic_input(&v->engine, raw_db, gate_level); }
+
+int gv_voice_mic_spectrum(gv_voice *v, int fft_size, double smoothing, uint8_t *bins) {
+  if (fft_size < 32 || fft_size > GV_SPECTRUM_MAX || (fft_size & (fft_size - 1))) return 0;
+  if (fft_size != v->spectrum_size) {
+    memset(v->spectrum, 0, sizeof v->spectrum);
+    v->spectrum_size = fft_size;
+  }
+  float samples[GV_SPECTRUM_MAX];
+  gv_engine_scope(&v->engine, samples, fft_size);
+  gv_spectrum(samples, fft_size, smoothing, v->spectrum, bins);
+  return fft_size / 2;
+}
 
 gv_voice *gv_voice_start(const char *const *addrs, int n_addrs, uint32_t session, const uint8_t key[32],
                          const gv_effect_settings *effects, unsigned period, const char *ws_url) {

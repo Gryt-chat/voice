@@ -20,6 +20,9 @@ void gv_voice_stop(gv_voice *v);
 gv_voice *gv_voice_monitor(const gv_effect_settings *effects, unsigned period, int hear);
 /* The mic before the effects and the mute in dBFS, and the gate's level, 0 to 100. */
 void gv_voice_mic_input(gv_voice *v, float *raw_db, float *gate_level);
+/* The mic after the volume as AnalyserNode's byte spectrum (effects.h), smoothed across calls. Returns the
+   bin count, fft_size / 2, or 0 for a size it doesn't take. */
+int gv_voice_mic_spectrum(gv_voice *v, int fft_size, double smoothing, uint8_t *bins);
 /* Moves to these devices, by a substring of each name or NULL for the default. 0 when they started. */
 int gv_voice_use_devices(gv_voice *v, const char *capture, const char *playback);
 void gv_voice_set_sending(gv_voice *v, int on);

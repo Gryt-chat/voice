@@ -1,6 +1,7 @@
 /* The native core's unit checks, plus hex in and out for scripts/check-native-core.ts to compare against
    the TypeScript packet format and OpenSSL's ChaCha20-Poly1305. */
 #include <assert.h>
+#include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -58,6 +59,16 @@ static void unit(void) {
   n = gv_seal(key, GV_TO_SFU, 42, 120, clear, 8, secret, 4, buf, sizeof buf);
   assert(gv_open(key, GV_TO_SFU, buf, n, 8, &r, &session, &out, &out_len) == -1);
   assert(gv_open(key, GV_TO_SFU, buf, 20, 8, &r, &session, &out, &out_len) == -1);
+
+  /* 1500 Hz is bin 8 of a 256-point spectrum at 48 kHz: it peaks there, -54 dB reads about 169, silence reads 0. */
+  float tone[256], prev[128] = {0}, hush[256] = {0}, still[128] = {0};
+  uint8_t bins[128];
+  for (int i = 0; i < 256; i++) tone[i] = 0.01f * sinf(2 * 3.14159265f * 1500 * i / 48000);
+  for (int i = 0; i < 30; i++) gv_spectrum(tone, 256, 0.8, prev, bins);
+  for (int k = 0; k < 128; k++) assert(k == 8 || bins[k] < bins[8]);
+  assert(bins[8] > 160 && bins[8] < 176 && bins[40] == 0);
+  gv_spectrum(hush, 256, 0.8, still, bins);
+  for (int k = 0; k < 128; k++) assert(bins[k] == 0);
   printf("native core ok\n");
 }
 

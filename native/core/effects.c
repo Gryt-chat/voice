@@ -16,6 +16,9 @@
 #define AGC_SMOOTH_DOWN 0.5
 #define AGC_GLIDE_SECONDS 0.05
 
+#define SPECTRUM_BLACKMAN 0.16
+#define SPECTRUM_PI 3.14159265358979323846
+
 static double db_to_gain(double db) { return pow(10, db / 20); }
 static double maxd(double a, double b) { return a > b ? a : b; }
 static double mind(double a, double b) { return a < b ? a : b; }
@@ -92,5 +95,34 @@ void gv_effects_process(gv_effects *fx, float *left, float *right, size_t n) {
     else if (fx->gate_gain > gate_target) fx->gate_gain = maxd(gate_target, fx->gate_gain - gate_step);
     left[i] = (float)(x * fx->gate_gain);
     if (right) right[i] = (float)((s->limiter ? ceiling * tanh(r * gain / ceiling) : r * gain) * fx->gate_gain);
+  }
+}
+
+void gv_spectrum(const float *samples, int n, double smoothing, float *prev, uint8_t *bins) {
+  double re[GV_SPECTRUM_MAX], im[GV_SPECTRUM_MAX];
+  const double a0 = (1 - SPECTRUM_BLACKMAN) / 2, a2 = SPECTRUM_BLACKMAN / 2;
+  for (int i = 0; i < n; i++) {
+    int j = 0;
+    for (int b = 1, r = n >> 1; b < n; b <<= 1, r >>= 1)
+      if (i & b) j |= r;
+    re[j] = samples[i] * (a0 - 0.5 * cos(2 * SPECTRUM_PI * i / n) + a2 * cos(4 * SPECTRUM_PI * i / n));
+    im[j] = 0;
+  }
+  for (int len = 2; len <= n; len <<= 1) {
+    double step = -2 * SPECTRUM_PI / len;
+    for (int at = 0; at < n; at += len)
+      for (int k = 0; k < len / 2; k++) {
+        double wr = cos(step * k), wi = sin(step * k);
+        int a = at + k, b = a + len / 2;
+        double tr = re[b] * wr - im[b] * wi, ti = re[b] * wi + im[b] * wr;
+        re[b] = re[a] - tr, im[b] = im[a] - ti;
+        re[a] += tr, im[a] += ti;
+      }
+  }
+  for (int k = 0; k < n / 2; k++) {
+    double m = smoothing * prev[k] + (1 - smoothing) * sqrt(re[k] * re[k] + im[k] * im[k]) / n;
+    prev[k] = isfinite(m) ? (float)m : 0;
+    double byte = floor(255 / (METER_MAX_DB - METER_MIN_DB) * (20 * log10(prev[k]) - METER_MIN_DB));
+    bins[k] = (uint8_t)(byte > 255 ? 255 : byte > 0 ? byte : 0);
   }
 }
