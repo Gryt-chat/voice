@@ -1,7 +1,8 @@
 // Builds gryt-voice (native/tools/voice_helper.c) for this machine, for the desktop app (GRYT-1837).
 // Plain JS so it runs from node_modules. Usage: node native/tools/build-helper.mjs [out file] [cc]
 import { execFileSync } from "node:child_process";
-import { existsSync, mkdirSync, readdirSync } from "node:fs";
+import { createHash } from "node:crypto";
+import { existsSync, mkdirSync, readFileSync, readdirSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -36,6 +37,34 @@ const platform = process.platform === "win32"
 // One universal Mac binary, so a build on either arch serves both.
 const arch = process.platform === "darwin" ? ["-arch", "arm64", "-arch", "x86_64"] : [];
 
+// GRYT_VOICE_DENOISE=1 adds DeepFilterNet (native/denoise), which needs cargo, and on a Mac both Rust targets.
+const denoise = process.env.GRYT_VOICE_DENOISE === "1" ? ["-DGV_DENOISE", buildDenoise()] : [];
+
+function buildDenoise() {
+  const commit = "7b14b895fe7fc42cab72b4a4c1e49c982bd6404b";
+  const sha = "60ddfcd8a4b62b78e95c59707a9c9bd6df74f09d72db41abad8987c67f2a680a";
+  const src = join(dirname(opus), "dfn-src");
+  if (!existsSync(join(src, "libDF"))) {
+    const tgz = join(dirname(opus), "dfn.tar.gz");
+    mkdirSync(src, { recursive: true });
+    execFileSync("curl", ["-sSfL", "-o", tgz, `https://codeload.github.com/Rikorose/DeepFilterNet/tar.gz/${commit}`], { stdio: "inherit" });
+    if (createHash("sha256").update(readFileSync(tgz)).digest("hex") !== sha) throw new Error("DeepFilterNet tarball sha256 mismatch");
+    execFileSync("tar", ["xzf", tgz, "-C", src, "--strip-components=1",
+      `DeepFilterNet-${commit}/libDF`, `DeepFilterNet-${commit}/models/DeepFilterNet3_onnx.tar.gz`]);
+  }
+  const target = join(dirname(opus), "denoise-target");
+  const triples = process.platform === "darwin" ? ["aarch64-apple-darwin", "x86_64-apple-darwin"] : [null];
+  const built = triples.map((t) => {
+    execFileSync("cargo", ["build", "--release", "--locked", "--manifest-path", join(root, "native/denoise/Cargo.toml"), ...(t ? ["--target", t] : [])],
+      { cwd: root, stdio: "inherit", env: { ...process.env, CARGO_TARGET_DIR: target } });
+    return join(target, t ?? "", "release", process.platform === "win32" ? "gryt_denoise.lib" : "libgryt_denoise.a");
+  });
+  if (built.length === 1) return built[0];
+  const lib = join(target, "libgryt_denoise.a");
+  execFileSync("lipo", ["-create", "-output", lib, ...built]);
+  return lib;
+}
+
 mkdirSync(dirname(out), { recursive: true });
 execFileSync(cc, [
   ...arch,
@@ -44,6 +73,6 @@ execFileSync(cc, [
   ...["include", "celt", "silk", "silk/float", "."].map((d) => `-I${join(opus, d)}`),
   "-o", out,
   join(root, "native/tools/voice_helper.c"), join(root, "native/tools/share_capture.c"), ...core, join(root, device), join(root, "codec/opus/shim.c"),
-  join(root, "native/vendor/monocypher/monocypher.c"), ...opusFiles, ...platform, ...libs,
+  join(root, "native/vendor/monocypher/monocypher.c"), ...opusFiles, ...denoise, ...platform, ...libs,
 ], { cwd: root, stdio: "inherit" });
 console.log(out);

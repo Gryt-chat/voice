@@ -15,6 +15,10 @@ typedef struct {
   int compressor;
   double compressor_amount;
   int limiter;
+#ifdef GV_DENOISE
+  /* From gv_denoise_new, or NULL for none. Only in a GV_DENOISE build, so the iOS and Android layouts stay put. */
+  void *denoiser;
+#endif
 } gv_effect_settings;
 
 typedef struct {
@@ -29,5 +33,12 @@ void gv_effects_process(gv_effects *fx, float *left, float *right, size_t n);
 /* AnalyserNode's getByteFrequencyData on n samples (a power of two, 32 to GV_SPECTRUM_MAX): Blackman window,
    smoothed into prev across calls, -100 to -30 dB as 0 to 255. Writes n / 2 bins. */
 void gv_spectrum(const float *samples, int n, double smoothing, float *prev, uint8_t *bins);
+
+#ifdef GV_DENOISE
+/* native/denoise, DeepFilterNet3: in place, 40 ms behind. Mono, one caller at a time. */
+void *gv_denoise_new(void);
+void gv_denoise_process(void *d, float *buf, size_t n);
+void gv_denoise_free(void *d);
+#endif
 
 #endif

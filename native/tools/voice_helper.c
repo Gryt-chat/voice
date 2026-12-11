@@ -182,9 +182,39 @@ static void parse_effects(char *rest) {
     if (!tok) return;
     v[i] = atof(tok);
   }
+  gv_effect_settings was = effects;
   effects = (gv_effect_settings){v[0], v[1], v[2], v[3], (int)v[4], v[5], (int)v[6], v[7], (int)v[8]};
+#ifdef GV_DENOISE
+  effects.denoiser = was.denoiser;
+#else
+  (void)was;
+#endif
   if (voice) gv_voice_set_effects(voice, &effects);
   if (monitor) gv_voice_set_effects(monitor, &effects);
+}
+
+#ifdef GV_DENOISE
+static void *denoiser;
+#endif
+
+/* Frees the model once it's off and no engine can be mid-block with it: now, or when the call or monitor stops. */
+static void drop_denoiser(void) {
+#ifdef GV_DENOISE
+  if (denoiser && !effects.denoiser && !voice && !monitor) gv_denoise_free(denoiser), denoiser = NULL;
+#endif
+}
+
+/* denoise 0|1: noise reduction on the mic. A helper built without GV_DENOISE has none and ignores it. */
+static void denoising(const char *rest) {
+#ifdef GV_DENOISE
+  if (atoi(rest) && !denoiser) denoiser = gv_denoise_new();
+  effects.denoiser = atoi(rest) ? denoiser : NULL;
+  if (voice) gv_voice_set_effects(voice, &effects);
+  if (monitor) gv_voice_set_effects(monitor, &effects);
+  drop_denoiser();
+#else
+  (void)rest;
+#endif
 }
 
 /* start <session> <key> <period> <addr>... [ws://.../audio-ws?ticket=...]: the room_joined offer's udp part, and
@@ -199,6 +229,7 @@ static void start(char *rest) {
   uint8_t k[32];
   if (voice) gv_voice_stop(voice), voice = NULL;
   if (monitor) gv_voice_stop(monitor), monitor = NULL;
+  drop_denoiser();
   if (session && key && period && n > 0 && unbase64(key, k, 32) == 32)
     voice = gv_voice_start(addrs, n, (uint32_t)strtoul(session, NULL, 10), k, &effects, (unsigned)atoi(period), ws);
   if (voice && bitrate > 0) gv_voice_set_bitrate(voice, bitrate);
@@ -244,6 +275,7 @@ static void choose(char *into, const char *rest) {
 static void monitoring(const char *rest) {
   int mode = atoi(rest);
   if (monitor) gv_voice_stop(monitor), monitor = NULL;
+  drop_denoiser();
   if (voice || mode <= 0) return;
   monitor = gv_voice_monitor(&effects, 120, mode == 2);
   if (monitor && (*mic || *speaker)) gv_voice_use_devices(monitor, *mic ? mic : NULL, *speaker ? speaker : NULL);
@@ -257,9 +289,11 @@ static void command(char *line) {
   if (!strcmp(line, "start")) start(rest);
   else if (!strcmp(line, "stop")) {
     if (voice) gv_voice_stop(voice), voice = NULL;
+    drop_denoiser();
   } else if (!strcmp(line, "sending") && voice) gv_voice_set_sending(voice, atoi(rest));
   else if (!strcmp(line, "output") && active()) gv_voice_set_output_gain(active(), (float)atof(rest));
   else if (!strcmp(line, "effects")) parse_effects(rest);
+  else if (!strcmp(line, "denoise")) denoising(rest);
   else if (!strcmp(line, "monitor")) monitoring(rest);
   else if (!strcmp(line, "bitrate")) {
     bitrate = atoi(rest);

@@ -53,6 +53,16 @@ void gv_effects_process(gv_effects *fx, float *left, float *right, size_t n) {
     if (fx->hold_samples <= 0) fx->gate_open = 0;
   }
 
+#ifdef GV_DENOISE
+  /* After the volume and the gate's measure, before auto gain. Stereo goes through as one side, copied to both. */
+  if (s->denoiser) {
+    for (size_t i = 0; i < n; i++) left[i] = (right ? (left[i] + right[i]) / 2 : left[i]) * (float)volume;
+    gv_denoise_process(s->denoiser, left, n);
+    for (size_t i = 0; right && i < n; i++) right[i] = left[i];
+    volume = 1;
+  }
+#endif
+
   double gate_target = fx->gate_open ? 1 : 0, gate_step = 1 / (GATE_RAMP_SECONDS * sr);
   double attack = exp(-1 / (COMPRESSOR_ATTACK_SECONDS * sr)), release = exp(-1 / (COMPRESSOR_RELEASE_SECONDS * sr));
   double t = s->compressor_amount / 100, threshold = -10 + t * -30, ratio = 1 + t * 19;
