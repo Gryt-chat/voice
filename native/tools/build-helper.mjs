@@ -44,12 +44,12 @@ function buildDenoise() {
   // The Rust objects and the helper link have to agree on it, or ld warns for every tract object. 13.0 is the app's floor.
   if (process.platform === "darwin") process.env.MACOSX_DEPLOYMENT_TARGET ??= "13.0";
   const commit = "7b14b895fe7fc42cab72b4a4c1e49c982bd6404b";
-  const sha = "60ddfcd8a4b62b78e95c59707a9c9bd6df74f09d72db41abad8987c67f2a680a";
+  const sha = "3b0ed32f3d5d9c941497c2525819680b52ec6b7af8cd7e7c830a65bce783560b";
   const src = join(dirname(opus), "dfn-src");
   if (!existsSync(join(src, "libDF"))) {
     const tgz = join(dirname(opus), "dfn.tar.gz");
     mkdirSync(src, { recursive: true });
-    execFileSync("curl", ["-sSfL", "-o", tgz, `https://codeload.github.com/Rikorose/DeepFilterNet/tar.gz/${commit}`], { stdio: "inherit" });
+    execFileSync("curl", ["-sSfL", "-o", tgz, `https://github.com/Gryt-chat/voice/releases/download/deps-deepfilternet-7b14b895/deepfilternet-${commit.slice(0, 12)}-libdf-dfn3.tar.gz`], { stdio: "inherit" });
     if (createHash("sha256").update(readFileSync(tgz)).digest("hex") !== sha) throw new Error("DeepFilterNet tarball sha256 mismatch");
     execFileSync("tar", ["xzf", tgz, "-C", src, "--strip-components=1",
       `DeepFilterNet-${commit}/libDF`, `DeepFilterNet-${commit}/models/DeepFilterNet3_onnx.tar.gz`]);
