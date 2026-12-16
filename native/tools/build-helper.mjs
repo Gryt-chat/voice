@@ -42,7 +42,7 @@ const denoise = process.env.GRYT_VOICE_DENOISE === "1" ? ["-DGV_DENOISE", buildD
 
 // The Rust std libs the staticlib needs on Windows, from `rustc --print native-static-libs`.
 function denoiseLibs() {
-  return process.platform === "win32" ? ["-lbcrypt", "-ladvapi32", "-lntdll", "-luserenv", "-ldbghelp"] : [];
+  return process.platform === "win32" ? ["-lbcrypt", "-ladvapi32", "-lntdll", "-luserenv", "-ldbghelp", "-lsynchronization"] : [];
 }
 
 function buildDenoise() {
