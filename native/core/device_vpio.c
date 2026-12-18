@@ -1,6 +1,7 @@
 /* The engine on Apple's voice-processing unit: one duplex unit, so it cancels the speaker's echo out of the mic.
    iOS (ios/device_ios.m, which sets the audio session up first) and the macOS desktop helper both use it. */
 #include <AudioToolbox/AudioToolbox.h>
+#include <TargetConditionals.h>
 
 #ifndef GV_VPIO_HAS_PREPARE
 /* Only iOS has an audio session to set up first. */
@@ -51,17 +52,93 @@ static int set(AudioUnit u, AudioUnitPropertyID id, AudioUnitScope scope, AudioU
   return AudioUnitSetProperty(u, id, scope, el, v, size) == noErr;
 }
 
-/* The voice unit always uses the system's own devices, so there's nothing to choose between. */
+#if TARGET_OS_OSX
+#include <CoreAudio/CoreAudio.h>
+
+static int has_streams(AudioObjectID dev, int capture) {
+  AudioObjectPropertyAddress a = {kAudioDevicePropertyStreams,
+                                  capture ? kAudioObjectPropertyScopeInput : kAudioObjectPropertyScopeOutput,
+                                  kAudioObjectPropertyElementMain};
+  UInt32 size = 0;
+  return AudioObjectGetPropertyDataSize(dev, &a, 0, NULL, &size) == noErr && size > 0;
+}
+
+static int device_name(AudioObjectID dev, char *out, size_t len) {
+  AudioObjectPropertyAddress a = {kAudioObjectPropertyName, kAudioObjectPropertyScopeGlobal, kAudioObjectPropertyElementMain};
+  CFStringRef name = NULL;
+  UInt32 size = sizeof name;
+  if (AudioObjectGetPropertyData(dev, &a, 0, NULL, &size, &name) != noErr || !name) return 0;
+  Boolean ok = CFStringGetCString(name, out, (CFIndex)len, kCFStringEncodingUTF8);
+  CFRelease(name);
+  return ok;
+}
+
+static int each_device(int (*fn)(void *ctx, AudioObjectID dev), void *ctx) {
+  AudioObjectPropertyAddress a = {kAudioHardwarePropertyDevices, kAudioObjectPropertyScopeGlobal, kAudioObjectPropertyElementMain};
+  UInt32 size = 0;
+  if (AudioObjectGetPropertyDataSize(kAudioObjectSystemObject, &a, 0, NULL, &size) != noErr) return -1;
+  AudioObjectID ids[64];
+  if (size > sizeof ids) size = sizeof ids;
+  if (AudioObjectGetPropertyData(kAudioObjectSystemObject, &a, 0, NULL, &size, ids) != noErr) return -1;
+  int n = (int)(size / sizeof ids[0]);
+  for (int i = 0; i < n; i++)
+    if (fn(ctx, ids[i])) return 1;
+  return 0;
+}
+
+struct find { const char *name; int capture; AudioObjectID found; };
+
+static int match(void *ctx, AudioObjectID dev) {
+  struct find *f = ctx;
+  char name[256];
+  if (!has_streams(dev, f->capture) || !device_name(dev, name, sizeof name) || !strstr(name, f->name)) return 0;
+  f->found = dev;
+  return 1;
+}
+
+/* 0 for the default device, -1 when a name was given and nothing matches it. */
+static int pick(const char *name, int capture, AudioObjectID *out) {
+  *out = 0;
+  if (!name || !*name) return 0;
+  struct find f = {name, capture, 0};
+  if (each_device(match, &f) != 1) return -1;
+  *out = f.found;
+  return 0;
+}
+
+struct listing { void (*each)(void *user, int capture, const char *name); void *user; int n; };
+
+static int list_one(void *ctx, AudioObjectID dev) {
+  struct listing *l = ctx;
+  char name[256];
+  if (!device_name(dev, name, sizeof name)) return 0;
+  for (int capture = 1; capture >= 0; capture--)
+    if (has_streams(dev, capture)) l->each(l->user, capture, name), l->n++;
+  return 0;
+}
+
+int gv_device_list(void (*each)(void *user, int capture, const char *name), void *user) {
+  struct listing l = {each, user, 0};
+  return each_device(list_one, &l) < 0 ? -1 : l.n;
+}
+#else
+/* iOS routes through the audio session, so there's nothing to choose between. */
 int gv_device_list(void (*each)(void *user, int capture, const char *name), void *user) {
   (void)each;
   (void)user;
   return 0;
 }
+#endif
 
 gv_device *gv_device_start(gv_engine *engine, const char *capture, const char *playback, unsigned period, gv_tap_fn tap,
                            void *user) {
+#if TARGET_OS_OSX
+  AudioObjectID mic_dev, speaker_dev;
+  if (pick(capture, 1, &mic_dev) < 0 || pick(playback, 0, &speaker_dev) < 0) return NULL;
+#else
   (void)capture;
   (void)playback;
+#endif
   if (!gv_vpio_prepare(period)) return NULL;
 
   gv_device *d = calloc(1, sizeof *d);
@@ -91,6 +168,11 @@ gv_device *gv_device_start(gv_engine *engine, const char *capture, const char *p
   };
   AURenderCallbackStruct cb = {.inputProc = render, .inputProcRefCon = d};
   int ok = set(d->unit, kAudioOutputUnitProperty_EnableIO, kAudioUnitScope_Input, 1, &on, sizeof on) &&
+#if TARGET_OS_OSX
+           /* The voice unit's input bus is element 1 and its output bus element 0. */
+           (!mic_dev || set(d->unit, kAudioOutputUnitProperty_CurrentDevice, kAudioUnitScope_Global, 1, &mic_dev, sizeof mic_dev)) &&
+           (!speaker_dev || set(d->unit, kAudioOutputUnitProperty_CurrentDevice, kAudioUnitScope_Global, 0, &speaker_dev, sizeof speaker_dev)) &&
+#endif
            set(d->unit, kAudioUnitProperty_StreamFormat, kAudioUnitScope_Output, 1, &mono, sizeof mono) &&
            set(d->unit, kAudioUnitProperty_StreamFormat, kAudioUnitScope_Input, 0, &mono, sizeof mono) &&
            set(d->unit, kAudioUnitProperty_MaximumFramesPerSlice, kAudioUnitScope_Global, 0, &max, sizeof max) &&
