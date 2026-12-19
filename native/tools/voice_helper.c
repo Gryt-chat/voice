@@ -44,8 +44,9 @@ static pthread_mutex_t out = PTHREAD_MUTEX_INITIALIZER;
 #endif
 
 static gv_voice *voice;
-/* The mic with no call, for the Audio page. A call takes over from it. */
+/* The mic for the Audio page. A call takes over from it, unless it is a test you hear. */
 static gv_voice *monitor;
+static int hearing;
 
 /* The call, or the monitor when there's no call. */
 static gv_voice *active(void) { return voice ? voice : monitor; }
@@ -228,7 +229,7 @@ static void start(char *rest) {
     else addrs[n++] = a;
   uint8_t k[32];
   if (voice) gv_voice_stop(voice), voice = NULL;
-  if (monitor) gv_voice_stop(monitor), monitor = NULL;
+  if (monitor && !hearing) gv_voice_stop(monitor), monitor = NULL;
   drop_denoiser();
   if (session && key && period && n > 0 && unbase64(key, k, 32) == 32)
     voice = gv_voice_start(addrs, n, (uint32_t)strtoul(session, NULL, 10), k, &effects, (unsigned)atoi(period), ws);
@@ -271,13 +272,16 @@ static void choose(char *into, const char *rest) {
   if (monitor) gv_voice_use_devices(monitor, *mic ? mic : NULL, *speaker ? speaker : NULL);
 }
 
-/* monitor 0|1|2: off, the mic's levels, or the levels and your voice back. Ignored during a call. */
+/* monitor 0|1|2: off, the mic's levels, or the levels and your voice back. During a call only 2 runs, and it
+   outlives a start; the client stops sending while it's on, so the call doesn't hear the test. */
 static void monitoring(const char *rest) {
   int mode = atoi(rest);
   if (monitor) gv_voice_stop(monitor), monitor = NULL;
+  hearing = 0;
   drop_denoiser();
-  if (voice || mode <= 0) return;
+  if (mode <= 0 || (voice && mode != 2)) return;
   monitor = gv_voice_monitor(&effects, 120, mode == 2);
+  hearing = monitor && mode == 2;
   if (monitor && (*mic || *speaker)) gv_voice_use_devices(monitor, *mic ? mic : NULL, *speaker ? speaker : NULL);
 }
 
