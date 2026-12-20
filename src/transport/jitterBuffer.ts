@@ -3,7 +3,7 @@
  * drains back after a burst: the prototype's grew 51 → 155 ms without that, the reconnect bug's shape.
  */
 
-import { type AudioPacket, seqDelta } from "./packet";
+import { type AudioPacket, FLAG_SPEAKING, seqDelta } from "./packet";
 
 export type Pulled = { kind: "packet"; packet: AudioPacket } | { kind: "lost" } | { kind: "silence" };
 
@@ -17,6 +17,7 @@ export interface JitterBufferOptions {
 const WINDOW = 400;
 /** Frames Opus fills before a gap counts as the sender having stopped. */
 const MAX_CONCEALED = 4;
+const STALL_CONCEALED_MS = 20;
 /** More queued than the target by this many frames, for this many pulls in a row, and a frame is dropped. */
 const DRAIN_EXCESS_FRAMES = 2;
 const DRAIN_AFTER_PULLS = 20;
@@ -32,6 +33,7 @@ export class JitterBuffer {
   private next: number | null = null;
   private playing = false;
   private concealed = 0;
+  private speaking = false;
   private over = 0;
   private transits: number[] = [];
   readonly stats = { late: 0, duplicate: 0, lost: 0, drained: 0, rebuffered: 0 };
@@ -99,6 +101,7 @@ export class JitterBuffer {
       this.queue.delete(this.next);
       this.next = (this.next + 1) & 0xffff;
       this.concealed = 0;
+      this.speaking = (packet.flags & FLAG_SPEAKING) !== 0;
       return { kind: "packet", packet };
     }
 
@@ -112,6 +115,13 @@ export class JitterBuffer {
         return { kind: "lost" };
       }
       this.next = (this.next + 1) & 0xffff;
+      return { kind: "lost" };
+    }
+
+    // Nothing queued mid-speech: the next packet is most likely only late, so Opus covers for it in place.
+    if (this.queue.size === 0 && this.speaking && this.concealed < Math.round(STALL_CONCEALED_MS / this.frameMs)) {
+      this.concealed++;
+      this.stats.lost++;
       return { kind: "lost" };
     }
 
