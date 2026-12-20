@@ -4,6 +4,7 @@
 #include <string.h>
 
 #define MAX_CONCEALED 4
+#define STALL_CONCEALED_MS 20
 #define DRAIN_EXCESS_FRAMES 2
 #define DRAIN_AFTER_PULLS 20
 
@@ -131,6 +132,13 @@ gv_pull_kind gv_jitter_pull(gv_jitter *j, gv_packet *out) {
       return GV_PULL_LOST;
     }
     j->next++;
+    return GV_PULL_LOST;
+  }
+
+  /* Nothing queued yet: the next packet is most likely only late, so Opus covers for it in place. */
+  if (j->queued == 0 && j->concealed < (int)(STALL_CONCEALED_MS / j->frame_ms + 0.5)) {
+    j->concealed++;
+    j->stats.lost++;
     return GV_PULL_LOST;
   }
 

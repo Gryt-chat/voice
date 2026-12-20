@@ -17,6 +17,7 @@ export interface JitterBufferOptions {
 const WINDOW = 400;
 /** Frames Opus fills before a gap counts as the sender having stopped. */
 const MAX_CONCEALED = 4;
+const STALL_CONCEALED_MS = 20;
 /** More queued than the target by this many frames, for this many pulls in a row, and a frame is dropped. */
 const DRAIN_EXCESS_FRAMES = 2;
 const DRAIN_AFTER_PULLS = 20;
@@ -112,6 +113,13 @@ export class JitterBuffer {
         return { kind: "lost" };
       }
       this.next = (this.next + 1) & 0xffff;
+      return { kind: "lost" };
+    }
+
+    // Nothing queued yet: the next packet is most likely only late, so Opus covers for it in place.
+    if (this.queue.size === 0 && this.concealed < Math.round(STALL_CONCEALED_MS / this.frameMs)) {
+      this.concealed++;
+      this.stats.lost++;
       return { kind: "lost" };
     }
 
