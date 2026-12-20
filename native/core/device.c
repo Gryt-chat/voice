@@ -91,6 +91,7 @@ gv_device *gv_device_start(gv_engine *engine, const char *capture_name, const ch
   d->user = user;
   ma_result r = MA_ERROR;
 #ifdef _WIN32
+  ma_device_config shared = c;
   exclusive_in_use = 0;
   /* Only a device found by name, so an unnamed default shared with games is never taken. 144 is 3 ms; miniaudio
      doubles it until the driver accepts. */
@@ -109,7 +110,16 @@ gv_device *gv_device_start(gv_engine *engine, const char *capture_name, const ch
     /* A multichannel interface: take its first two inputs. */
     ma_device_uninit(&d->device);
     c.capture.channels = 2;
-    if (ma_device_init(&d->context, &c, &d->device) != MA_SUCCESS) return ma_context_uninit(&d->context), free(d), NULL;
+    r = ma_device_init(&d->context, &c, &d->device);
+#ifdef _WIN32
+    if (r != MA_SUCCESS && exclusive_in_use) {
+      c = shared;
+      c.capture.channels = 2;
+      exclusive_in_use = 0;
+      r = ma_device_init(&d->context, &c, &d->device);
+    }
+#endif
+    if (r != MA_SUCCESS) return ma_context_uninit(&d->context), free(d), NULL;
   }
   if (ma_device_start(&d->device) != MA_SUCCESS) return gv_device_stop(d), NULL;
   return d;
