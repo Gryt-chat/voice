@@ -12,6 +12,12 @@
 #include <stdlib.h>
 #include <string.h>
 
+#ifdef _WIN32
+static int exclusive, exclusive_in_use;
+void gv_device_set_exclusive(int on) { exclusive = on; }
+int gv_device_exclusive_in_use(void) { return exclusive_in_use; }
+#endif
+
 struct gv_device {
   ma_context context;
   ma_device device;
@@ -83,7 +89,22 @@ gv_device *gv_device_start(gv_engine *engine, const char *capture_name, const ch
   d->engine = engine;
   d->tap = tap;
   d->user = user;
-  if (ma_device_init(&d->context, &c, &d->device) != MA_SUCCESS) return ma_context_uninit(&d->context), free(d), NULL;
+  ma_result r = MA_ERROR;
+#ifdef _WIN32
+  exclusive_in_use = 0;
+  /* Only a device found by name, so an unnamed default shared with games is never taken. 144 is 3 ms; miniaudio
+     doubles it until the driver accepts. */
+  if (exclusive && (c.capture.pDeviceID || c.playback.pDeviceID)) {
+    ma_device_config x = c;
+    if (x.capture.pDeviceID) x.capture.shareMode = ma_share_mode_exclusive;
+    if (x.playback.pDeviceID) x.playback.shareMode = ma_share_mode_exclusive;
+    x.periodSizeInFrames = 144;
+    x.periods = 1;
+    r = ma_device_init(&d->context, &x, &d->device);
+    if (r == MA_SUCCESS) c = x, exclusive_in_use = 1;
+  }
+#endif
+  if (r != MA_SUCCESS && ma_device_init(&d->context, &c, &d->device) != MA_SUCCESS) return ma_context_uninit(&d->context), free(d), NULL;
   if (d->device.capture.channels > 2) {
     /* A multichannel interface: take its first two inputs. */
     ma_device_uninit(&d->device);

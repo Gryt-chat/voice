@@ -236,6 +236,9 @@ static void start(char *rest) {
   if (voice && bitrate > 0) gv_voice_set_bitrate(voice, bitrate);
   if (voice && (*mic || *speaker)) gv_voice_use_devices(voice, *mic ? mic : NULL, *speaker ? speaker : NULL);
   printf("started %d\n", voice != NULL);
+#ifdef _WIN32
+  printf("exclusive %d\n", voice && gv_device_exclusive_in_use());
+#endif
   fflush(stdout);
 }
 
@@ -313,6 +316,13 @@ static void command(char *line) {
   else if (!strcmp(line, "mic")) choose(mic, rest);
   else if (!strcmp(line, "speaker")) choose(speaker, rest);
   else if (!strcmp(line, "share")) sharing(rest);
+#ifdef _WIN32
+  else if (!strcmp(line, "exclusive")) {
+    gv_device_set_exclusive(atoi(rest));
+    if (active()) gv_voice_use_devices(active(), *mic ? mic : NULL, *speaker ? speaker : NULL);
+    printf("exclusive %d\n", active() && gv_device_exclusive_in_use());
+  }
+#endif
   else if (!strcmp(line, "play")) play(rest);
   else if (!strcmp(line, "quit")) quit = 1;
 }

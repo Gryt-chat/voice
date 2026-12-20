@@ -20,4 +20,11 @@ void gv_device_stop(gv_device *d);
 /* The channels the microphone actually gave, 1 or 2. */
 int gv_device_mic_channels(const gv_device *d);
 
+#ifdef _WIN32
+/* Opens the devices the user named in exclusive mode at the driver's minimum period, or shared when that fails. */
+void gv_device_set_exclusive(int on);
+/* Whether the last device started got exclusive mode. */
+int gv_device_exclusive_in_use(void);
+#endif
+
 #endif
