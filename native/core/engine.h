@@ -10,6 +10,12 @@
 
 #include "codec.h"
 #include "effects.h"
+
+/* Interleaved stereo at 48 kHz, freed by whoever calls gv_engine_cue. */
+typedef struct gv_cue {
+  size_t frames;
+  float samples[];
+} gv_cue;
 #include "jitter.h"
 
 #define GV_FRAME 120
@@ -101,6 +107,11 @@ typedef struct {
   uint16_t local_len[GV_LOCAL_SLOTS];
   double local_at[GV_LOCAL_SLOTS];
   atomic_uint local_head, local_tail;
+  /* render takes cue_next and hands a finished cue back in cue_spent, so the audio thread never frees. */
+  gv_cue *_Atomic cue_next;
+  gv_cue *_Atomic cue_spent;
+  gv_cue *cue;
+  size_t cue_at;
 } gv_engine;
 
 /* 0 on success. Bitrates in bits per second: Gryt sends 192000 mono, 256000 stereo. */
@@ -119,6 +130,8 @@ void gv_engine_render(gv_engine *e, float *out, size_t frames);
 void gv_engine_set_sending(gv_engine *e, int on);
 /* What everyone is heard at: 0 when deafened, 1 as sent. */
 void gv_engine_set_output_gain(gv_engine *e, float gain);
+/* An app sound mixed into this output after the call volume, replacing one still playing. Takes ownership. */
+void gv_engine_cue(gv_engine *e, gv_cue *cue);
 /* Taken at the next capture, so the audio thread never reads half a change. */
 void gv_engine_set_effects(gv_engine *e, const gv_effect_settings *s);
 /* Mono bits per second, stereo at 4/3 of it. Taken at the next capture. */

@@ -176,6 +176,25 @@ static void play(const char *rest) {
   if (active() && n > GV_SENDER_BYTES + GV_HEADER_BYTES) gv_voice_queue(active(), packet, (size_t)n);
 }
 
+/* Raw interleaved stereo float at 48 kHz: exclusive mode holds the output, so the app's own sounds come through here. */
+static void chime(const char *path) {
+  if (!active()) return;
+  FILE *f = fopen(path, "rb");
+  if (!f) return;
+  fseek(f, 0, SEEK_END);
+  long bytes = ftell(f);
+  rewind(f);
+  size_t frames = bytes > 0 ? (size_t)bytes / (2 * sizeof(float)) : 0;
+  gv_cue *cue = frames && frames <= 48000 * 10 ? malloc(sizeof *cue + frames * 2 * sizeof(float)) : NULL;
+  if (cue && fread(cue->samples, 2 * sizeof(float), frames, f) == frames) {
+    cue->frames = frames;
+    gv_voice_cue(active(), cue);
+  } else {
+    free(cue);
+  }
+  fclose(f);
+}
+
 static void parse_effects(char *rest) {
   double v[9];
   for (int i = 0; i < 9; i++) {
@@ -324,6 +343,7 @@ static void command(char *line) {
   }
 #endif
   else if (!strcmp(line, "play")) play(rest);
+  else if (!strcmp(line, "chime")) chime(rest);
   else if (!strcmp(line, "quit")) quit = 1;
 }
 

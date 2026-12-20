@@ -3,6 +3,7 @@
 #include <assert.h>
 #include <math.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 
 #include "../core/engine.h"
@@ -113,6 +114,25 @@ static void scope_holds_the_newest(void) {
   gv_engine_destroy(&e);
 }
 
+/* An app sound plays over the call, deafened or not, and is handed back for the caller to free. */
+static void a_cue_plays_on_top_and_is_handed_back(void) {
+  static gv_engine e;
+  gv_effect_settings off = {100, 0, 200, 0.8, 0, -20, 0, 50, 0};
+  assert(gv_engine_init(&e, &off, 192000, 256000, NULL, NULL) == 0);
+  gv_engine_set_output_gain(&e, 0);
+  gv_cue *cue = malloc(sizeof *cue + 200 * 2 * sizeof(float));
+  cue->frames = 200;
+  for (int i = 0; i < 400; i++) cue->samples[i] = 0.25f;
+  gv_engine_cue(&e, cue);
+  float out[BLOCK * 2];
+  gv_engine_render(&e, out, BLOCK);
+  assert(out[0] == 0.25f && out[BLOCK * 2 - 1] == 0.25f && !atomic_load(&e.cue_spent));
+  gv_engine_render(&e, out, BLOCK);
+  assert(out[(200 - BLOCK) * 2 - 1] == 0.25f && out[(200 - BLOCK) * 2] == 0.0f);
+  assert(atomic_load(&e.cue_spent) == cue && !e.cue);
+  gv_engine_destroy(&e);
+}
+
 /* Pongs to members come at most 10 a second, as a bucket that starts full; the SFU's own pings, from sender 0, always. */
 static int pongs;
 static double ping_clock_ms;
@@ -157,6 +177,7 @@ int main(void) {
   bitrate_follows_setting();
   pongs_are_capped();
   scope_holds_the_newest();
+  a_cue_plays_on_top_and_is_handed_back();
   gv_effect_settings off = {100, 0, 200, 0.8, 0, -20, 0, 50, 0};
   assert(gv_engine_init(&engine, &off, 192000, 256000, loopback, NULL) == 0);
 

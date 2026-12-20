@@ -89,6 +89,7 @@ int gv_voice_use_devices(gv_voice *v, const char *capture, const char *playback)
 
 void gv_voice_set_sending(gv_voice *v, int on) { gv_engine_set_sending(&v->engine, on); }
 void gv_voice_set_output_gain(gv_voice *v, float gain) { gv_engine_set_output_gain(&v->engine, gain); }
+void gv_voice_cue(gv_voice *v, gv_cue *cue) { gv_engine_cue(&v->engine, cue); }
 void gv_voice_set_effects(gv_voice *v, const gv_effect_settings *effects) { gv_engine_set_effects(&v->engine, effects); }
 void gv_voice_set_bitrate(gv_voice *v, int bitrate) { gv_engine_set_bitrate(&v->engine, bitrate); }
 int gv_voice_route(const gv_voice *v) { return v->net ? gv_net_chosen(v->net) : -1; }
