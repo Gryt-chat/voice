@@ -32,7 +32,7 @@ typedef struct {
   int held;
   uint16_t held_seq;
   uint16_t next;
-  int concealed, over;
+  int concealed, over, speaking;
   double transits[GV_JITTER_WINDOW];
   size_t n_transits, transit_head;
   struct { uint32_t late, duplicate, lost, drained, rebuffered; } stats;
