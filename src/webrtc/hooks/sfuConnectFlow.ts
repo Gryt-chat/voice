@@ -1098,6 +1098,8 @@ export async function sfuConnect(params: ConnectParams): Promise<void> {
       voiceLog.ok("CONNECT", 7, "SFU WebSocket connected & room joined");
     } catch (error) {
       voiceLog.fail("CONNECT", 7, "SFU WebSocket connection failed", error);
+      // The SFU's own refusal, "no seats left" say, is the reason to show.
+      if (error instanceof Error && error.message.startsWith("SFU room error:")) throw error;
       throw new Error("Failed to connect to SFU server");
     }
 

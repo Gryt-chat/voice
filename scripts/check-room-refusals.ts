@@ -4,7 +4,7 @@
 import assert from "node:assert/strict";
 
 // First, so the fake timers and sockets are in place before any engine module loads.
-import { advance, type FakeRoom, fakePhonePlatform, fakeRoom, log, mountEngine, settle, voiceConfig } from "./engine-harness.ts";
+import { advance, type FakeRoom, FakeSocket, fakePhonePlatform, fakeRoom, log, mountEngine, settle, voiceConfig } from "./engine-harness.ts";
 
 import { VoiceConfigProvider } from "../dist/config/index.js";
 import { setVoicePlatform } from "../dist/platform/index.js";
@@ -119,6 +119,24 @@ for (const reason of ["unidentified", "rate_limited", "unavailable"]) {
   assert.equal(sfu().connectionError, "not_found");
   // The re-announce, and the one full reconnect it falls back to.
   assert.equal(room.requests.length, 3, `asked ${room.requests.length} times`);
+  await engine.unmount();
+}
+
+// The SFU refusing the join itself, say it has no seats left, fails the join with what it said.
+{
+  const send = FakeSocket.prototype.send;
+  FakeSocket.prototype.send = function (this: FakeSocket, text: string) {
+    if (JSON.parse(text).event !== "client_join") return send.call(this, text);
+    queueMicrotask(() => this.onmessage?.({ data: JSON.stringify({ event: "room_error", data: "no seats left" }) }));
+  };
+  const room = fakeRoom("server-a");
+  const { engine, sfu } = await engineOn(room);
+
+  const joined = await join(sfu, "chan-a");
+  FakeSocket.prototype.send = send;
+
+  assert.ok(joined.error, "connect resolved on an SFU room error");
+  assert.match(joined.error.message, /no seats left/);
   await engine.unmount();
 }
 

@@ -565,7 +565,7 @@ export async function connectToSfuWebSocket(
             break;
           }
 
-          case "voice:room:error": {
+          case "room_error": {
             voiceLog.fail(
               "SFU-WS",
               "7c",
