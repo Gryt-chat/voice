@@ -19,8 +19,8 @@ const opusFiles = ["celt", "silk", "silk/float", "src"].flatMap((dir) =>
     .map((f) => join(opus, dir, f)),
 );
 const core = ["voice", "net", "ws", "tls", "tls_apple", "tls_schannel", "seal", "engine", "effects", "jitter", "packet"].map((f) => join(root, `native/core/${f}.c`));
-// macOS gets Apple's voice-processing unit for echo cancellation; elsewhere miniaudio, with none yet.
-const device = process.platform === "darwin" ? "native/core/device_vpio.c" : "native/core/device.c";
+// macOS picks per output: the voice unit on built-in speakers, miniaudio elsewhere. Other OSes: miniaudio.
+const device = process.platform === "darwin" ? "native/core/device_mac.c" : "native/core/device.c";
 const libs = {
   darwin: ["-framework", "AudioToolbox", "-framework", "CoreAudio", "-framework", "CoreFoundation", "-framework", "Network", "-framework", "Security", "-lobjc"],
   linux: ["-lpthread", "-ldl"],
