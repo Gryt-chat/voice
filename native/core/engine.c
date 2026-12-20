@@ -1,6 +1,7 @@
 #include "engine.h"
 
 #include <math.h>
+#include <stdlib.h>
 #include <string.h>
 #ifdef _WIN32
 #include <windows.h>
@@ -82,6 +83,9 @@ void gv_engine_destroy(gv_engine *e) {
   if (e->mono) gryt_encoder_destroy(e->mono);
   if (e->stereo) gryt_encoder_destroy(e->stereo);
   for (int i = 0; i < GV_MAX_SENDERS; i++) drop_sender(&e->senders[i]);
+  free(e->cue);
+  free(atomic_exchange(&e->cue_next, NULL));
+  free(atomic_exchange(&e->cue_spent, NULL));
 }
 
 void gv_engine_set_sending(gv_engine *e, int on) { atomic_store(&e->sending, on); }
@@ -215,6 +219,31 @@ int gv_engine_speaking(gv_engine *e, uint32_t *ids, int max) {
 }
 
 void gv_engine_set_output_gain(gv_engine *e, float gain) { atomic_store(&e->output_gain, gain); }
+
+void gv_engine_cue(gv_engine *e, gv_cue *cue) {
+  free(atomic_exchange(&e->cue_spent, NULL));
+  free(atomic_exchange(&e->cue_next, cue));
+}
+
+static void retire_cue(gv_engine *e) {
+  gv_cue *none = NULL;
+  if (!atomic_compare_exchange_strong(&e->cue_spent, &none, e->cue)) free(e->cue);
+  e->cue = NULL;
+}
+
+static void mix_cue(gv_engine *e, float *out, size_t frames) {
+  gv_cue *next = atomic_exchange(&e->cue_next, NULL);
+  if (next) {
+    if (e->cue) retire_cue(e);
+    e->cue = next;
+    e->cue_at = 0;
+  }
+  if (!e->cue) return;
+  size_t left = e->cue->frames - e->cue_at, take = frames < left ? frames : left;
+  for (size_t k = 0; k < take * 2; k++) out[k] += e->cue->samples[e->cue_at * 2 + k];
+  e->cue_at += take;
+  if (e->cue_at >= e->cue->frames) retire_cue(e);
+}
 
 /* shortcut: two changes within one audio block can tear; settings move by hand, so that's a few ms of odd gate. */
 void gv_engine_set_gains(gv_engine *e, const uint32_t *ids, const float *gains, int n) {
@@ -452,5 +481,6 @@ void gv_engine_render(gv_engine *e, float *out, size_t frames) {
   float gain = atomic_load(&e->output_gain);
   if (gain != 1.0f)
     for (size_t k = 0; k < frames * 2; k++) out[k] *= gain;
+  mix_cue(e, out, frames);
   e->now_ms += frames * 1000.0 / SAMPLE_RATE;
 }

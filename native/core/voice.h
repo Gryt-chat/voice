@@ -8,6 +8,8 @@
 
 #include "effects.h"
 
+typedef struct gv_cue gv_cue;
+
 typedef struct gv_voice gv_voice;
 
 /* The room_joined offer's udp part: addresses, session, the 32-byte key. NULL if any piece fails.
@@ -27,6 +29,7 @@ int gv_voice_mic_spectrum(gv_voice *v, int fft_size, double smoothing, uint8_t *
 int gv_voice_use_devices(gv_voice *v, const char *capture, const char *playback);
 void gv_voice_set_sending(gv_voice *v, int on);
 void gv_voice_set_output_gain(gv_voice *v, float gain);
+void gv_voice_cue(gv_voice *v, gv_cue *cue);
 void gv_voice_set_effects(gv_voice *v, const gv_effect_settings *effects);
 /* Mono bits per second; stereo follows at 4/3 (GRYT-1823). */
 void gv_voice_set_bitrate(gv_voice *v, int bitrate);
