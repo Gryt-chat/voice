@@ -109,3 +109,8 @@ int gv_voice_rtt(gv_voice *v, uint32_t *ids, float *ms, int max) { return gv_eng
 int gv_voice_concealed(gv_voice *v, uint32_t *ids, uint32_t *frames, int max) {
   return gv_engine_concealed(&v->engine, ids, frames, max);
 }
+
+void gv_voice_device_delay(gv_voice *v, float *capture, float *playback) {
+  *capture = *playback = -1;
+  if (v->device) gv_device_delay_ms(v->device, capture, playback);
+}

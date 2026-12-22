@@ -19,6 +19,8 @@ int gv_device_list(void (*each)(void *user, int capture, const char *name), void
 void gv_device_stop(gv_device *d);
 /* The channels the microphone actually gave, 1 or 2. */
 int gv_device_mic_channels(const gv_device *d);
+/* What the mic and the speaker buffers hold, in ms, or -1 when the back end can't tell. */
+void gv_device_delay_ms(const gv_device *d, float *capture, float *playback);
 
 #ifdef _WIN32
 /* Opens the devices the user named in exclusive mode at the driver's minimum period, or shared when that fails. */

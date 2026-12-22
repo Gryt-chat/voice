@@ -5,12 +5,14 @@
 #define gv_device_stop gv_vpio_stop
 #define gv_device_list gv_vpio_list
 #define gv_device_mic_channels gv_vpio_mic_channels
+#define gv_device_delay_ms gv_vpio_delay_ms
 #include "device_vpio.c"
 #undef gv_device
 #undef gv_device_start
 #undef gv_device_stop
 #undef gv_device_list
 #undef gv_device_mic_channels
+#undef gv_device_delay_ms
 #undef GRYT_VOICE_DEVICE_H
 
 #define gv_device gv_ma_device
@@ -18,12 +20,14 @@
 #define gv_device_stop gv_ma_stop
 #define gv_device_list gv_ma_list
 #define gv_device_mic_channels gv_ma_mic_channels
+#define gv_device_delay_ms gv_ma_delay_ms
 #include "device.c"
 #undef gv_device
 #undef gv_device_start
 #undef gv_device_stop
 #undef gv_device_list
 #undef gv_device_mic_channels
+#undef gv_device_delay_ms
 #undef GRYT_VOICE_DEVICE_H
 
 #include "device.h"
@@ -71,4 +75,9 @@ void gv_device_stop(gv_device *d) {
 
 int gv_device_mic_channels(const gv_device *d) {
   return d->vpio ? gv_vpio_mic_channels(d->vpio) : gv_ma_mic_channels(d->ma);
+}
+
+void gv_device_delay_ms(const gv_device *d, float *capture, float *playback) {
+  if (d->vpio) gv_vpio_delay_ms(d->vpio, capture, playback);
+  else gv_ma_delay_ms(d->ma, capture, playback);
 }
