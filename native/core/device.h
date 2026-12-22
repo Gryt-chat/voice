@@ -22,7 +22,10 @@ int gv_device_mic_channels(const gv_device *d);
 
 #ifdef _WIN32
 /* Opens the devices the user named in exclusive mode at the driver's minimum period, or shared when that fails. */
-void gv_device_set_exclusive(int on);
+#define GV_EXCLUSIVE_SPEAKER 1
+#define GV_EXCLUSIVE_MIC 2
+/* A mask of GV_EXCLUSIVE_*: an exclusive mic keeps games from opening it, so it is its own choice. */
+void gv_device_set_exclusive(int which);
 /* Whether the last device started got exclusive mode. */
 int gv_device_exclusive_in_use(void);
 #endif
