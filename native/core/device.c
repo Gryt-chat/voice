@@ -99,8 +99,8 @@ static int split_start(gv_device *d, const ma_device_config *c) {
     return ma_device_uninit(&d->device), 0;
   if (ma_device_init(&d->context, &out, &d->out) != MA_SUCCESS) return ma_pcm_rb_uninit(&d->ring), ma_device_uninit(&d->device), 0;
   if (ma_device_start(&d->out) == MA_SUCCESS && ma_device_start(&d->device) == MA_SUCCESS) return d->split = 1;
-  ma_device_uninit(&d->device);
   ma_device_uninit(&d->out);
+  ma_device_uninit(&d->device);
   ma_pcm_rb_uninit(&d->ring);
   return 0;
 }
@@ -201,8 +201,10 @@ gv_device *gv_device_start(gv_engine *engine, const char *capture_name, const ch
 
 void gv_device_stop(gv_device *d) {
   if (!d) return;
+  /* The speaker's callback reads the mic device's channel count, so the speaker stops first. */
+  if (d->split) ma_device_uninit(&d->out);
   ma_device_uninit(&d->device);
-  if (d->split) ma_device_uninit(&d->out), ma_pcm_rb_uninit(&d->ring);
+  if (d->split) ma_pcm_rb_uninit(&d->ring);
   ma_context_uninit(&d->context);
   free(d);
 }
