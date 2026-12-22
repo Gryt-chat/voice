@@ -14,7 +14,7 @@
 
 #ifdef _WIN32
 static int exclusive, exclusive_in_use;
-void gv_device_set_exclusive(int on) { exclusive = on; }
+void gv_device_set_exclusive(int which) { exclusive = which; }
 int gv_device_exclusive_in_use(void) { return exclusive_in_use; }
 #endif
 
@@ -95,10 +95,12 @@ gv_device *gv_device_start(gv_engine *engine, const char *capture_name, const ch
   exclusive_in_use = 0;
   /* Only a device found by name, so an unnamed default shared with games is never taken. 144 is 3 ms; miniaudio
      doubles it until the driver accepts. */
-  if (exclusive && (c.capture.pDeviceID || c.playback.pDeviceID)) {
+  int mic = (exclusive & GV_EXCLUSIVE_MIC) && c.capture.pDeviceID;
+  int out = (exclusive & GV_EXCLUSIVE_SPEAKER) && c.playback.pDeviceID;
+  if (mic || out) {
     ma_device_config x = c;
-    if (x.capture.pDeviceID) x.capture.shareMode = ma_share_mode_exclusive;
-    if (x.playback.pDeviceID) x.playback.shareMode = ma_share_mode_exclusive;
+    if (mic) x.capture.shareMode = ma_share_mode_exclusive;
+    if (out) x.playback.shareMode = ma_share_mode_exclusive;
     x.periodSizeInFrames = 144;
     x.periods = 1;
     r = ma_device_init(&d->context, &x, &d->device);
