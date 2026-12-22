@@ -21,6 +21,9 @@ int gv_device_exclusive_in_use(void) { return exclusive_in_use; }
 struct gv_device {
   ma_context context;
   ma_device device;
+  ma_device out;
+  ma_pcm_rb ring;
+  int split;
   gv_engine *engine;
   gv_tap_fn tap;
   void *user;
@@ -37,6 +40,71 @@ static void callback(ma_device *dev, void *output, const void *input, ma_uint32 
   gv_engine_render(d->engine, output, frames);
   if (d->tap) d->tap(d->user, d->mic, output, frames, ch, 1);
 }
+
+#ifdef _WIN32
+/* An exclusive mic beside a shared speaker gets its own device, feeding a ring the speaker's callback drains. A mic
+   that delivers in bursts starved the duplex loop's speaker between them; the engine stays on the speaker's thread. */
+static void on_mic(ma_device *dev, void *output, const void *input, ma_uint32 frames) {
+  (void)output;
+  gv_device *d = dev->pUserData;
+  const float *in = input;
+  ma_uint32 ch = dev->capture.channels;
+  while (frames) {
+    ma_uint32 n = frames;
+    void *w;
+    if (ma_pcm_rb_acquire_write(&d->ring, &n, &w) != MA_SUCCESS || !n) return;
+    memcpy(w, in, n * ch * sizeof(float));
+    ma_pcm_rb_commit_write(&d->ring, n);
+    in += n * ch;
+    frames -= n;
+  }
+}
+
+static void on_speaker(ma_device *dev, void *output, const void *input, ma_uint32 frames) {
+  (void)input;
+  gv_device *d = dev->pUserData;
+  int ch = (int)d->device.capture.channels;
+  for (;;) {
+    ma_uint32 n = 4096;
+    void *r;
+    if (ma_pcm_rb_acquire_read(&d->ring, &n, &r) != MA_SUCCESS || !n) break;
+    memcpy(d->mic, r, n * ch * sizeof(float));
+    ma_pcm_rb_commit_read(&d->ring, n);
+    gv_engine_capture(d->engine, d->mic, n, ch);
+  }
+  gv_engine_render(d->engine, output, frames);
+}
+
+static int split_start(gv_device *d, const ma_device_config *c) {
+  ma_device_config in = ma_device_config_init(ma_device_type_capture), out = ma_device_config_init(ma_device_type_playback);
+  in.capture = c->capture;
+  in.capture.shareMode = ma_share_mode_exclusive;
+  out.playback = c->playback;
+  in.sampleRate = out.sampleRate = c->sampleRate;
+  in.performanceProfile = out.performanceProfile = c->performanceProfile;
+  in.periodSizeInFrames = 144;
+  in.periods = 1;
+  out.periodSizeInFrames = c->periodSizeInFrames;
+  out.periods = c->periods;
+  in.dataCallback = on_mic;
+  out.dataCallback = on_speaker;
+  in.pUserData = out.pUserData = d;
+  if (ma_device_init(&d->context, &in, &d->device) != MA_SUCCESS) return 0;
+  if (d->device.capture.channels > 2) {
+    ma_device_uninit(&d->device);
+    in.capture.channels = 2;
+    if (ma_device_init(&d->context, &in, &d->device) != MA_SUCCESS) return 0;
+  }
+  if (ma_pcm_rb_init(ma_format_f32, d->device.capture.channels, 48000 / 5, NULL, NULL, &d->ring) != MA_SUCCESS)
+    return ma_device_uninit(&d->device), 0;
+  if (ma_device_init(&d->context, &out, &d->out) != MA_SUCCESS) return ma_pcm_rb_uninit(&d->ring), ma_device_uninit(&d->device), 0;
+  if (ma_device_start(&d->out) == MA_SUCCESS && ma_device_start(&d->device) == MA_SUCCESS) return d->split = 1;
+  ma_device_uninit(&d->device);
+  ma_device_uninit(&d->out);
+  ma_pcm_rb_uninit(&d->ring);
+  return 0;
+}
+#endif
 
 static ma_device_id *find(ma_device_info *list, ma_uint32 n, const char *name) {
   for (ma_uint32 i = 0; name && i < n; i++) if (strstr(list[i].name, name)) return &list[i].id;
@@ -97,6 +165,10 @@ gv_device *gv_device_start(gv_engine *engine, const char *capture_name, const ch
      doubles it until the driver accepts. */
   int mic = (exclusive & GV_EXCLUSIVE_MIC) && c.capture.pDeviceID;
   int out = (exclusive & GV_EXCLUSIVE_SPEAKER) && c.playback.pDeviceID;
+  if (mic && !out && !tap && split_start(d, &c)) {
+    exclusive_in_use = 1;
+    return d;
+  }
   if (mic || out) {
     ma_device_config x = c;
     if (mic) x.capture.shareMode = ma_share_mode_exclusive;
@@ -130,6 +202,7 @@ gv_device *gv_device_start(gv_engine *engine, const char *capture_name, const ch
 void gv_device_stop(gv_device *d) {
   if (!d) return;
   ma_device_uninit(&d->device);
+  if (d->split) ma_device_uninit(&d->out), ma_pcm_rb_uninit(&d->ring);
   ma_context_uninit(&d->context);
   free(d);
 }
@@ -142,7 +215,9 @@ void gv_device_delay_ms(const gv_device *d, float *capture, float *playback) {
   /* CoreAudio and PulseAudio pass the mic through a ring that miniaudio starts two periods full. WASAPI has none. */
   if (*capture >= 0 && m->duplexRB.rb.rb.pBuffer && m->sampleRate)
     *capture += 1000.0f * ma_pcm_rb_available_read((ma_pcm_rb *)&m->duplexRB.rb) / m->sampleRate;
-  *playback = m->playback.internalSampleRate
-                  ? 1000.0f * m->playback.internalPeriodSizeInFrames * m->playback.internalPeriods / m->playback.internalSampleRate
+  if (*capture >= 0 && d->split) *capture += 1000.0f * ma_pcm_rb_available_read((ma_pcm_rb *)&d->ring) / 48000;
+  const ma_device *o = d->split ? &d->out : m;
+  *playback = o->playback.internalSampleRate
+                  ? 1000.0f * o->playback.internalPeriodSizeInFrames * o->playback.internalPeriods / o->playback.internalSampleRate
                   : -1;
 }
