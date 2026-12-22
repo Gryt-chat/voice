@@ -135,3 +135,14 @@ void gv_device_stop(gv_device *d) {
 }
 
 int gv_device_mic_channels(const gv_device *d) { return (int)d->device.capture.channels; }
+
+void gv_device_delay_ms(const gv_device *d, float *capture, float *playback) {
+  const ma_device *m = &d->device;
+  *capture = m->capture.internalSampleRate ? 1000.0f * m->capture.internalPeriodSizeInFrames / m->capture.internalSampleRate : -1;
+  /* CoreAudio and PulseAudio pass the mic through a ring that miniaudio starts two periods full. WASAPI has none. */
+  if (*capture >= 0 && m->duplexRB.rb.rb.pBuffer && m->sampleRate)
+    *capture += 1000.0f * ma_pcm_rb_available_read((ma_pcm_rb *)&m->duplexRB.rb) / m->sampleRate;
+  *playback = m->playback.internalSampleRate
+                  ? 1000.0f * m->playback.internalPeriodSizeInFrames * m->playback.internalPeriods / m->playback.internalSampleRate
+                  : -1;
+}

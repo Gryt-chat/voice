@@ -47,5 +47,7 @@ int gv_voice_buffered(gv_voice *v, uint32_t *ids, float *ms, int max);
 int gv_voice_rtt(gv_voice *v, uint32_t *ids, float *ms, int max);
 /* Frames made up for each sender, late or lost, for the call timeline (GRYT-2231). */
 int gv_voice_concealed(gv_voice *v, uint32_t *ids, uint32_t *frames, int max);
+/* The devices' buffered ms each way, -1 when unknown. */
+void gv_voice_device_delay(gv_voice *v, float *capture, float *playback);
 
 #endif

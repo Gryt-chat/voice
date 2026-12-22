@@ -194,3 +194,9 @@ int gv_device_mic_channels(const gv_device *d) {
   (void)d;
   return 1;
 }
+
+void gv_device_delay_ms(const gv_device *d, float *capture, float *playback) {
+  (void)d;
+  *capture = -1;
+  *playback = -1;
+}
