@@ -7,6 +7,7 @@
 
 #include <CoreAudio/CoreAudio.h>
 #include <CoreFoundation/CoreFoundation.h>
+#include <dispatch/dispatch.h>
 #include <libproc.h>
 #include <objc/message.h>
 #include <objc/runtime.h>
@@ -15,10 +16,17 @@
 /* Only declared for Objective-C; weak, so before macOS 14.2 there's no share sound rather than no helper. */
 extern OSStatus AudioHardwareCreateProcessTap(void *description, AudioObjectID *tap) __attribute__((weak_import));
 extern OSStatus AudioHardwareDestroyProcessTap(AudioObjectID tap) __attribute__((weak_import));
+/* The app a process works for. WebKit's sound comes from a process launchd starts, so it's nobody's child. */
+extern pid_t responsibility_get_pid_responsible_for_pid(pid_t pid) __attribute__((weak_import));
 
 struct gv_share {
   AudioObjectID tap, device;
   AudioDeviceIOProcID proc;
+  pid_t pid;
+  int include;
+  CFArrayRef processes;
+  dispatch_queue_t queue;
+  AudioObjectPropertyListenerBlock changed;
   int frames, filled;
   gv_share_fn fn;
   void *user;
@@ -42,7 +50,12 @@ static int descends_from(pid_t p, pid_t root) {
   return p == root;
 }
 
-/* Core Audio's process objects for root and everything under it, as Windows' loopback takes a tree. */
+static int belongs_to(pid_t p, pid_t root) {
+  if (descends_from(p, root)) return 1;
+  return responsibility_get_pid_responsible_for_pid && responsibility_get_pid_responsible_for_pid(p) == root;
+}
+
+/* Core Audio's process objects for root and everything that works for it, as Windows' loopback takes a tree. */
 static CFArrayRef tree(pid_t root) {
   AudioObjectPropertyAddress list = at(kAudioHardwarePropertyProcessObjectList, kAudioObjectPropertyScopeGlobal);
   AudioObjectPropertyAddress pid_of = at(kAudioProcessPropertyPID, kAudioObjectPropertyScopeGlobal);
@@ -54,7 +67,7 @@ static CFArrayRef tree(pid_t root) {
     for (UInt32 i = 0; i < size / sizeof *all; i++) {
       pid_t pid = 0;
       UInt32 n = sizeof pid;
-      if (AudioObjectGetPropertyData(all[i], &pid_of, 0, NULL, &n, &pid) != noErr || !descends_from(pid, root)) continue;
+      if (AudioObjectGetPropertyData(all[i], &pid_of, 0, NULL, &n, &pid) != noErr || !belongs_to(pid, root)) continue;
       int64_t id = all[i];
       CFNumberRef number = CFNumberCreate(NULL, kCFNumberSInt64Type, &id);
       CFArrayAppendValue(out, number);
@@ -99,14 +112,12 @@ static CFDictionaryRef dict(const void **keys, const void **values, CFIndex n) {
 }
 
 /* A private tap of the processes, and a private aggregate device it shows up as the input of. */
-static int open_tap(gv_share *s, pid_t pid, int include) {
+static int open_tap(gv_share *s) {
   Class cls = objc_getClass("CATapDescription");
   if (!AudioHardwareCreateProcessTap || !cls) return 0;
-  CFArrayRef processes = tree(pid);
   id description = ((id(*)(id, SEL))objc_msgSend)((id)cls, sel_registerName("alloc"));
-  SEL init = sel_registerName(include ? "initStereoMixdownOfProcesses:" : "initStereoGlobalTapButExcludeProcesses:");
-  description = ((id(*)(id, SEL, CFArrayRef))objc_msgSend)(description, init, processes);
-  CFRelease(processes);
+  SEL init = sel_registerName(s->include ? "initStereoMixdownOfProcesses:" : "initStereoGlobalTapButExcludeProcesses:");
+  description = ((id(*)(id, SEL, CFArrayRef))objc_msgSend)(description, init, s->processes);
   if (!description) return 0;
   ((void (*)(id, SEL, BOOL))objc_msgSend)(description, sel_registerName("setPrivate:"), YES);
   OSStatus made = AudioHardwareCreateProcessTap(description, &s->tap);
@@ -141,23 +152,69 @@ static int open_tap(gv_share *s, pid_t pid, int include) {
   return AudioDeviceCreateIOProcID(s->device, io, s, &s->proc) == noErr && AudioDeviceStart(s->device, s->proc) == noErr;
 }
 
+static void close_tap(gv_share *s) {
+  if (s->proc) AudioDeviceStop(s->device, s->proc), AudioDeviceDestroyIOProcID(s->device, s->proc);
+  if (s->device) AudioHardwareDestroyAggregateDevice(s->device);
+  if (s->tap) AudioHardwareDestroyProcessTap(s->tap);
+  s->proc = NULL, s->device = s->tap = 0;
+}
+
+/* An app can open its sound process after the share starts, or restart it. Setting a tap's processes needs a permission,
+   so it's opened again. */
+static void follow(gv_share *s) {
+  CFArrayRef now = tree(s->pid);
+  if (CFEqual(now, s->processes)) {
+    CFRelease(now);
+    return;
+  }
+  CFRelease(s->processes);
+  s->processes = now;
+  close_tap(s);
+  if (!open_tap(s)) close_tap(s);
+}
+
+static const AudioObjectPropertyAddress process_list = {kAudioHardwarePropertyProcessObjectList, kAudioObjectPropertyScopeGlobal,
+                                                        kAudioObjectPropertyElementMain};
+
+static void watch(gv_share *s) {
+  s->queue = dispatch_queue_create("chat.gryt.voice.share", DISPATCH_QUEUE_SERIAL);
+  s->changed = Block_copy(^(UInt32 n, const AudioObjectPropertyAddress *which) {
+    (void)n, (void)which;
+    follow(s);
+  });
+  AudioObjectAddPropertyListenerBlock(kAudioObjectSystemObject, &process_list, s->queue, s->changed);
+  /* Anything that came between reading the list and listening to it. */
+  dispatch_async(s->queue, ^{ follow(s); });
+}
+
+static void unwatch(gv_share *s) {
+  if (!s->queue) return;
+  AudioObjectRemovePropertyListenerBlock(kAudioObjectSystemObject, &process_list, s->queue, s->changed);
+  /* One that's already queued still holds s. */
+  dispatch_sync(s->queue, ^{});
+  Block_release(s->changed);
+  dispatch_release(s->queue);
+}
+
 gv_share *gv_share_start(unsigned long pid, int include, int frames, gv_share_fn fn, void *user) {
   gv_share *s = calloc(1, sizeof *s);
   if (!s) return NULL;
   s->frames = frames, s->fn = fn, s->user = user;
+  s->pid = (pid_t)pid, s->include = include, s->processes = tree(s->pid);
   s->block = calloc((size_t)frames * 2, sizeof(float));
-  if (!s->block || !open_tap(s, (pid_t)pid, include)) {
+  if (!s->block || !open_tap(s)) {
     gv_share_stop(s);
     return NULL;
   }
+  watch(s);
   return s;
 }
 
 void gv_share_stop(gv_share *s) {
   if (!s) return;
-  if (s->proc) AudioDeviceStop(s->device, s->proc), AudioDeviceDestroyIOProcID(s->device, s->proc);
-  if (s->device) AudioHardwareDestroyAggregateDevice(s->device);
-  if (s->tap) AudioHardwareDestroyProcessTap(s->tap);
+  unwatch(s);
+  close_tap(s);
+  CFRelease(s->processes);
   free(s->block);
   free(s);
 }
