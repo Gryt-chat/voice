@@ -9,7 +9,7 @@ import { join } from "node:path";
 const dir = mkdtempSync(join(tmpdir(), "gv-denoise-"));
 // A space in the path, as in macOS's Application Support.
 const lib = join(dir, "noise library");
-execFileSync("node", ["native/tools/build-denoise.mjs", lib], { stdio: "inherit" });
+execFileSync("node", ["native/tools/build-denoise.mts", lib], { stdio: "inherit" });
 const model = "native/build/dfn-src/models/DeepFilterNet3_onnx.tar.gz";
 const test = join(dir, "denoise_test");
 execFileSync("cc", [

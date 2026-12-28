@@ -10,7 +10,7 @@ path = "src/lib.rs"
 crate-type = ["cdylib"]
 
 [dependencies]
-# libDF from the pinned DeepFilterNet commit that build-denoise.mjs unpacks into native/build.
+# libDF from the pinned DeepFilterNet commit that build-denoise.mts unpacks into native/build.
 deep_filter = { path = "../build/dfn-src/libDF", default-features = false, features = ["tract"] }
 ndarray = "0.15"
 

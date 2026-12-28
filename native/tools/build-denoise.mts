@@ -1,5 +1,5 @@
 // Builds the noise reduction (native/denoise, DeepFilterNet) as the library gryt-voice loads. Needs cargo, and on a Mac
-// the Rust targets of the archs in GRYT_VOICE_ARCH, both by default. Usage: node native/tools/build-denoise.mjs [out file]
+// the Rust targets of the archs in GRYT_VOICE_ARCH, both by default. Usage: node native/tools/build-denoise.mts [out file]
 import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { copyFileSync, existsSync, mkdirSync, readFileSync } from "node:fs";
@@ -8,7 +8,7 @@ import { fileURLToPath } from "node:url";
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), "../..");
 const build = join(root, "native/build");
-const name = { darwin: "libgryt_denoise.dylib", win32: "gryt_denoise.dll" }[process.platform] ?? "libgryt_denoise.so";
+const name = ({ darwin: "libgryt_denoise.dylib", win32: "gryt_denoise.dll" } as Record<string, string>)[process.platform] ?? "libgryt_denoise.so";
 const out = resolve(process.argv[2] ?? join(build, name));
 const mac = process.platform === "darwin";
 
@@ -26,7 +26,7 @@ if (!existsSync(join(src, "libDF"))) {
 }
 
 // Windows: the C runtime goes inside, since a computer doesn't have to have it. Mac: no build path in the library's own name.
-const flags = { win32: "-Ctarget-feature=+crt-static", darwin: `-Clink-arg=-Wl,-install_name,@rpath/${name}` }[process.platform];
+const flags = ({ win32: "-Ctarget-feature=+crt-static", darwin: `-Clink-arg=-Wl,-install_name,@rpath/${name}` } as Record<string, string>)[process.platform];
 // 13.0 is the app's floor.
 if (mac) process.env.MACOSX_DEPLOYMENT_TARGET ??= "13.0";
 const target = join(build, "denoise-target");

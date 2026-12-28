@@ -1,6 +1,6 @@
 // Builds gryt-voice (native/tools/voice_helper.c) for this machine, for the desktop app (GRYT-1837).
 // Plain JS so it runs from node_modules. Usage: node native/tools/build-helper.mjs [out file] [cc]
-// Noise reduction is a library of its own, built by build-denoise.mjs and handed over with the denoiser command.
+// Noise reduction is a library of its own, built by build-denoise.mts and handed over with the denoiser command.
 import { execFileSync } from "node:child_process";
 import { existsSync, mkdirSync, readdirSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";

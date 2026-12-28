@@ -45,7 +45,7 @@
     "native/tools/share_capture.h",
     "native/tools/denoise_library.c",
     "native/tools/build-helper.mjs",
-    "native/tools/build-denoise.mjs",
+    "native/tools/build-denoise.mts",
     "native/denoise/Cargo.toml",
     "native/denoise/Cargo.lock",
     "native/denoise/src",
