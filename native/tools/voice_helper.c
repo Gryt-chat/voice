@@ -204,38 +204,45 @@ static void parse_effects(char *rest) {
   }
   gv_effect_settings was = effects;
   effects = (gv_effect_settings){v[0], v[1], v[2], v[3], (int)v[4], v[5], (int)v[6], v[7], (int)v[8]};
-#ifdef GV_DENOISE
   effects.denoiser = was.denoiser;
-#else
-  (void)was;
-#endif
   if (voice) gv_voice_set_effects(voice, &effects);
   if (monitor) gv_voice_set_effects(monitor, &effects);
 }
 
-#ifdef GV_DENOISE
 static void *denoiser;
-#endif
+/* What the last denoise command asked for. The library can come after it. */
+static int denoise;
+static char model[4096];
 
 /* Frees the model once it's off and no engine can be mid-block with it: now, or when the call or monitor stops. */
 static void drop_denoiser(void) {
-#ifdef GV_DENOISE
   if (denoiser && !effects.denoiser && !voice && !monitor) gv_denoise_free(denoiser), denoiser = NULL;
-#endif
 }
 
-/* denoise 0|1 <model file>: noise reduction on the mic. Without the file, or built without GV_DENOISE, there is none. */
-static void denoising(const char *rest) {
-#ifdef GV_DENOISE
-  const char *model = strchr(rest, ' ');
-  if (atoi(rest) && !denoiser && model) denoiser = gv_denoise_new(model + 1);
-  effects.denoiser = atoi(rest) ? denoiser : NULL;
+static void apply_denoise(void) {
+  if (denoise && !denoiser && *model && gv_denoise_new) denoiser = gv_denoise_new(model);
+  effects.denoiser = denoise ? denoiser : NULL;
   if (voice) gv_voice_set_effects(voice, &effects);
   if (monitor) gv_voice_set_effects(monitor, &effects);
   drop_denoiser();
-#else
-  (void)rest;
-#endif
+}
+
+/* denoise 0|1 <model file>: noise reduction on the mic. There's none without the file or before denoiser. */
+static void denoising(const char *rest) {
+  const char *file = strchr(rest, ' ');
+  denoise = atoi(rest);
+  if (denoise) snprintf(model, sizeof model, "%s", file ? file + 1 : "");
+  apply_denoise();
+}
+
+/* denoiser <library file>: the code behind denoise, which the app checks before it sends this. */
+static void denoiser_library(const char *rest) {
+  int loaded = gv_denoise_load(rest);
+  OUT_LOCK();
+  printf("denoiser %d\n", loaded);
+  fflush(stdout);
+  OUT_UNLOCK();
+  if (loaded) apply_denoise();
 }
 
 /* start <session> <key> <period> <addr>... [ws://.../audio-ws?ticket=...]: the room_joined offer's udp part, and
@@ -321,6 +328,7 @@ static void command(char *line) {
   else if (!strcmp(line, "output") && active()) gv_voice_set_output_gain(active(), (float)atof(rest));
   else if (!strcmp(line, "effects")) parse_effects(rest);
   else if (!strcmp(line, "denoise")) denoising(rest);
+  else if (!strcmp(line, "denoiser")) denoiser_library(rest);
   else if (!strcmp(line, "monitor")) monitoring(rest);
   else if (!strcmp(line, "bitrate")) {
     bitrate = atoi(rest);
