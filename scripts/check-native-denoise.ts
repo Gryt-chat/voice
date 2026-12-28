@@ -13,4 +13,4 @@ execFileSync("cc", [
   "-std=c11", "-O2", "-Wall", "-Wextra", "-Werror", "-DGV_DENOISE", "-o", bin,
   "native/core/effects.c", "native/test/denoise_test.c", lib, "-lm", ...libs,
 ]);
-console.log(execFileSync(bin, { encoding: "utf8" }).trim());
+console.log(execFileSync(bin, ["native/build/dfn-src/models/DeepFilterNet3_onnx.tar.gz"], { encoding: "utf8" }).trim());

@@ -3,6 +3,7 @@
 use df::tract::{DfParams, DfTract, ReduceMask, RuntimeParams};
 use ndarray::{ArrayView2, ArrayViewMut2};
 use std::collections::VecDeque;
+use std::ffi::{c_char, CStr};
 
 pub struct Denoiser {
     df: DfTract,
@@ -11,15 +12,18 @@ pub struct Denoiser {
     output: VecDeque<f32>,
 }
 
+// model: the path of DeepFilterNet3_onnx.tar.gz, in UTF-8. NULL back when it can't be read.
 #[no_mangle]
-pub extern "C" fn gv_denoise_new() -> *mut Denoiser {
+pub unsafe extern "C" fn gv_denoise_new(model: *const c_char) -> *mut Denoiser {
+    let Ok(path) = CStr::from_ptr(model).to_str() else { return std::ptr::null_mut() };
+    let Ok(params) = DfParams::new(path.into()) else { return std::ptr::null_mut() };
     // The settings libDF's own C API uses, which is what the benchmark measured.
     let rp = RuntimeParams::default_with_ch(1)
         .with_atten_lim(100.)
         .with_thresholds(-15., 35., 35.)
         .with_post_filter(0.)
         .with_mask_reduce(ReduceMask::MAX);
-    let Ok(df) = DfTract::new(DfParams::default(), &rp) else { return std::ptr::null_mut() };
+    let Ok(df) = DfTract::new(params, &rp) else { return std::ptr::null_mut() };
     let hop = df.hop_size;
     Box::into_raw(Box::new(Denoiser { df, input: Vec::with_capacity(hop), frame: vec![0.; hop], output: vec![0.; hop].into() }))
 }

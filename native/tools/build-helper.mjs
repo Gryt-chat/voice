@@ -34,10 +34,12 @@ const platform = process.platform === "win32"
   ? ["-D_CRT_SECURE_NO_WARNINGS"]
   : ["-lm"];
 
-// One universal Mac binary, so a build on either arch serves both.
-const arch = process.platform === "darwin" ? ["-arch", "arm64", "-arch", "x86_64"] : [];
+// One universal Mac binary, so a build on either arch serves both. GRYT_VOICE_ARCH=arm64 builds only that one.
+const archs = process.platform === "darwin" ? (process.env.GRYT_VOICE_ARCH ?? "arm64 x86_64").split(" ") : [];
+const arch = archs.flatMap((a) => ["-arch", a]);
 
-// GRYT_VOICE_DENOISE=1 adds DeepFilterNet (native/denoise), which needs cargo, and on a Mac both Rust targets.
+// GRYT_VOICE_DENOISE=1 adds DeepFilterNet (native/denoise), which needs cargo, and on a Mac the Rust targets of the archs it builds.
+// The model isn't built in: the app hands over its path with the denoise command.
 const denoise = process.env.GRYT_VOICE_DENOISE === "1" ? ["-DGV_DENOISE", buildDenoise(), ...denoiseLibs()] : [];
 
 // The Rust std libs the staticlib needs on Windows, from `rustc --print native-static-libs`.
@@ -61,13 +63,13 @@ function buildDenoise() {
       `DeepFilterNet-${commit}/libDF`, `DeepFilterNet-${commit}/models/DeepFilterNet3_onnx.tar.gz`], { cwd: dirname(opus) });
   }
   const target = join(dirname(opus), "denoise-target");
-  const triples = process.platform === "darwin" ? ["aarch64-apple-darwin", "x86_64-apple-darwin"] : [null];
+  const triples = process.platform === "darwin" ? archs.map((a) => `${a === "arm64" ? "aarch64" : a}-apple-darwin`) : [null];
   const built = triples.map((t) => {
     execFileSync("cargo", ["build", "--release", "--locked", "--manifest-path", join(root, "native/denoise/Cargo.toml"), ...(t ? ["--target", t] : [])],
       { cwd: root, stdio: "inherit", env: { ...process.env, CARGO_TARGET_DIR: target } });
     return join(target, t ?? "", "release", process.platform === "win32" ? "gryt_denoise.lib" : "libgryt_denoise.a");
   });
-  if (built.length === 1) return built[0];
+  if (process.platform !== "darwin") return built[0];
   const lib = join(target, "libgryt_denoise.a");
   execFileSync("lipo", ["-create", "-output", lib, ...built]);
   return lib;

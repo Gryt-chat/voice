@@ -9,8 +9,9 @@
 
 #define SR 48000
 
-int main(void) {
-  void *dn = gv_denoise_new();
+int main(int argc, char **argv) {
+  assert(argc == 2 && !gv_denoise_new("no such file"));
+  void *dn = gv_denoise_new(argv[1]);
   assert(dn);
   gv_effect_settings s = {100, 0, 200, 0.8, 0, -20, 0, 50, 0, dn};
   gv_effects fx;

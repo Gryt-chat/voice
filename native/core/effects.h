@@ -36,7 +36,7 @@ void gv_spectrum(const float *samples, int n, double smoothing, float *prev, uin
 
 #ifdef GV_DENOISE
 /* native/denoise, DeepFilterNet3: in place, 40 ms behind. Mono, one caller at a time. */
-void *gv_denoise_new(void);
+void *gv_denoise_new(const char *model);
 void gv_denoise_process(void *d, float *buf, size_t n);
 void gv_denoise_free(void *d);
 #endif

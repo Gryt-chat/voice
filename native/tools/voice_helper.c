@@ -224,10 +224,11 @@ static void drop_denoiser(void) {
 #endif
 }
 
-/* denoise 0|1: noise reduction on the mic. A helper built without GV_DENOISE has none and ignores it. */
+/* denoise 0|1 <model file>: noise reduction on the mic. Without the file, or built without GV_DENOISE, there is none. */
 static void denoising(const char *rest) {
 #ifdef GV_DENOISE
-  if (atoi(rest) && !denoiser) denoiser = gv_denoise_new();
+  const char *model = strchr(rest, ' ');
+  if (atoi(rest) && !denoiser && model) denoiser = gv_denoise_new(model + 1);
   effects.denoiser = atoi(rest) ? denoiser : NULL;
   if (voice) gv_voice_set_effects(voice, &effects);
   if (monitor) gv_voice_set_effects(monitor, &effects);
