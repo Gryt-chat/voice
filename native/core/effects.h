@@ -35,10 +35,12 @@ void gv_effects_process(gv_effects *fx, float *left, float *right, size_t n);
 void gv_spectrum(const float *samples, int n, double smoothing, float *prev, uint8_t *bins);
 
 #ifdef GV_DENOISE
-/* native/denoise, DeepFilterNet3: in place, 40 ms behind. Mono, one caller at a time. */
-void *gv_denoise_new(void);
-void gv_denoise_process(void *d, float *buf, size_t n);
-void gv_denoise_free(void *d);
+/* native/denoise as a library of its own, which gv_denoise_load fills these from. Returns 1 once they can be called. */
+int gv_denoise_load(const char *path);
+/* DeepFilterNet3: in place, 40 ms behind. Mono, one caller at a time. */
+extern void *(*gv_denoise_new)(const char *model);
+extern void (*gv_denoise_process)(void *d, float *buf, size_t n);
+extern void (*gv_denoise_free)(void *d);
 #endif
 
 #endif

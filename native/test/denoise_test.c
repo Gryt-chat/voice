@@ -1,5 +1,5 @@
-/* Noise reduction in the effects chain: white noise in has to come out quieter. Built with GV_DENOISE and the
-   native/denoise staticlib by scripts/check-native-denoise.ts. */
+/* Noise reduction in the effects chain: white noise in has to come out quieter. Takes the library and
+   the model from scripts/check-native-denoise.ts. */
 #include <assert.h>
 #include <math.h>
 #include <stdio.h>
@@ -9,8 +9,10 @@
 
 #define SR 48000
 
-int main(void) {
-  void *dn = gv_denoise_new();
+int main(int argc, char **argv) {
+  assert(argc == 3 && !gv_denoise_load("no such file") && !gv_denoise_load(argv[2]) && gv_denoise_load(argv[1]));
+  assert(!gv_denoise_new("no such file"));
+  void *dn = gv_denoise_new(argv[2]);
   assert(dn);
   gv_effect_settings s = {100, 0, 200, 0.8, 0, -20, 0, 50, 0, dn};
   gv_effects fx;

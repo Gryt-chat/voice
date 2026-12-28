@@ -176,15 +176,15 @@ jobs:
             -DCMAKE_TOOLCHAIN_FILE="$ANDROID_NDK_LATEST_HOME/build/cmake/android.toolchain.cmake"
           cmake --build native/build/android -j4
       # Nothing here runs on Windows, so this at least keeps the Schannel wss:// layer compiling (GRYT-2433).
-      - name: Compile the native wss layer for Windows
+      - name: Compile the native wss layer and the library loader for Windows
         run: |
           sudo apt-get update -qq && sudo apt-get install -y -qq mingw-w64 > /dev/null
-          x86_64-w64-mingw32-gcc -std=c11 -Wall -Wextra -Werror -fsyntax-only native/core/ws.c native/core/tls.c native/core/tls_schannel.c
+          x86_64-w64-mingw32-gcc -std=c11 -Wall -Wextra -Werror -DGV_DENOISE -fsyntax-only native/core/ws.c native/core/tls.c native/core/tls_schannel.c native/tools/denoise_library.c
       - name: Check the native engine over real UDP
         run: npm run check-native-net
       - name: Build the desktop's voice helper and check its protocol
         run: npm run check-voice-helper
-      # The opt-in DeepFilterNet build (GRYT-2675): it links on Linux and white noise comes out 10 dB quieter.
+      # DeepFilterNet as a library of its own (GRYT-2675): the helper loads it on Linux and white noise comes out 10 dB quieter.
       - name: Check the helper's noise reduction
         run: npm run check-native-denoise
 
