@@ -7,6 +7,8 @@
 #define STALL_CONCEALED_MS 20
 #define DRAIN_EXCESS_FRAMES 2
 #define DRAIN_AFTER_PULLS 20
+/* Further behind than this, draining can't catch up, so playback jumps to the live end (GRYT-2830). */
+#define BEHIND_MS 300
 
 void gv_jitter_init(gv_jitter *j, double frame_ms, double min_ms, double max_ms) {
   memset(j, 0, sizeof *j);
@@ -101,8 +103,12 @@ gv_pull_kind gv_jitter_pull(gv_jitter *j, gv_packet *out) {
     j->playing = 1;
   }
 
-  /* Too much queued for too long: skip a frame, so delay comes back down after a burst. */
   double excess = gv_jitter_depth_ms(j) - target;
+  if (excess > BEHIND_MS) {
+    for (int n = (int)(excess / j->frame_ms) - DRAIN_EXCESS_FRAMES; n > 0; n--) gv_jitter_drop(j);
+    excess = 0;
+  }
+  /* Too much queued for too long: skip a frame, so delay comes back down after a burst. */
   j->over = excess > DRAIN_EXCESS_FRAMES * j->frame_ms ? j->over + 1 : 0;
   if (j->over >= DRAIN_AFTER_PULLS) {
     gv_jitter_drop(j);

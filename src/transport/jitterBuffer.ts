@@ -21,6 +21,8 @@ const STALL_CONCEALED_MS = 20;
 /** More queued than the target by this many frames, for this many pulls in a row, and a frame is dropped. */
 const DRAIN_EXCESS_FRAMES = 2;
 const DRAIN_AFTER_PULLS = 20;
+/** Further behind than this, draining can't catch up, so playback jumps to the live end (GRYT-2830). */
+const BEHIND_MS = 300;
 /** Far more than any target, so a stalled consumer can't hold memory forever. */
 const MAX_QUEUED = 400;
 
@@ -78,6 +80,13 @@ export class JitterBuffer {
     this.queue.set(packet.seq, packet);
   }
 
+  private drop(): void {
+    if (this.next === null) return;
+    this.queue.delete(this.next);
+    this.next = (this.next + 1) & 0xffff;
+    this.stats.drained++;
+  }
+
   /** Called once a frame by the player. */
   pull(): Pulled {
     if (this.next === null) return { kind: "silence" };
@@ -86,13 +95,15 @@ export class JitterBuffer {
       this.playing = true;
     }
 
+    let excess = this.depthMs - this.targetMs;
+    if (excess > BEHIND_MS) {
+      for (let n = Math.floor(excess / this.frameMs) - DRAIN_EXCESS_FRAMES; n > 0; n--) this.drop();
+      excess = 0;
+    }
     // Too much queued for too long: skip a frame, so delay comes back down after a burst.
-    const excess = this.depthMs - this.targetMs;
     this.over = excess > DRAIN_EXCESS_FRAMES * this.frameMs ? this.over + 1 : 0;
     if (this.over >= DRAIN_AFTER_PULLS) {
-      this.queue.delete(this.next);
-      this.next = (this.next + 1) & 0xffff;
-      this.stats.drained++;
+      this.drop();
       this.over = 0;
     }
 
