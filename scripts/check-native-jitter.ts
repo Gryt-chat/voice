@@ -35,7 +35,8 @@ function scenario(seed: number): string[] {
     seq = (seq + 1) & 0xffff;
     ts = (ts + 120) >>> 0;
   }
-  for (let t = 0; t < 4300 * 2.5; t += 2.5) events.push({ at: t + 0.0001, line: "pull" });
+  // Every fifth call has a sound output at 60% speed.
+  for (let t = 0; t < 4300 * 2.5; t += seed % 5 === 0 ? 2.5 / 0.6 : 2.5) events.push({ at: t + 0.0001, line: "pull" });
   return events.sort((a, b) => a.at - b.at).map((e) => e.line);
 }
 

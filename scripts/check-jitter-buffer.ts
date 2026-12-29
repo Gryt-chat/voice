@@ -94,6 +94,19 @@ const between = (d: { at: number; delay: number }[], from: number, to: number) =
   assert.ok(jb.stats.drained > 0, "nothing was drained after the stall");
 }
 
+// A sound output at 60% speed (GRYT-2830): it skips ahead to stay live instead of falling seconds behind on made-up sound.
+{
+  const jb = new JitterBuffer({ frameMs: FRAME_MS });
+  let worst = 0;
+  for (let k = 0; k < 60_000 / FRAME_MS; k++) {
+    jb.push({ flags: 0, seq: k & 0xffff, timestamp: k * 120, opus }, k * FRAME_MS);
+    if (k % 5 < 3) jb.pull();
+    worst = Math.max(worst, jb.depthMs);
+  }
+  assert.ok(worst < 320, `a slow output fell ${worst} ms behind`);
+  assert.equal(jb.stats.lost, 0, "a slow output made sound up with nothing lost");
+}
+
 // The sequence number wraps from 65535 to 0 mid-call.
 {
   const { jb, delays } = simulate({ seconds: 2, baseMs: 2, jitterMs: 1, loss: 0, firstSeq: 65500 });
@@ -118,4 +131,4 @@ const between = (d: { at: number; delay: number }[], from: number, to: number) =
   assert.deepEqual(played, [0, 1, 2, 3]);
 }
 
-console.log("jitter buffer: steady under jitter and loss for a minute, drains back after a stall, survives the wrap");
+console.log("jitter buffer: steady under jitter and loss for a minute, drains back after a stall, keeps up with a slow output, survives the wrap");
