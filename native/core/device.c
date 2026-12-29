@@ -42,8 +42,8 @@ static void callback(ma_device *dev, void *output, const void *input, ma_uint32 
 }
 
 #ifdef _WIN32
-/* An exclusive mic beside a shared speaker gets its own device, feeding a ring the speaker's callback drains. A mic
-   that delivers in bursts starved the duplex loop's speaker between them; the engine stays on the speaker's thread. */
+/* Beside a shared speaker the mic gets its own device, feeding a ring the speaker's callback drains. The duplex loop
+   runs at the mic's pace, so a slow or bursty one starved the speaker (GRYT-2830). The engine stays on its thread. */
 static void on_mic(ma_device *dev, void *output, const void *input, ma_uint32 frames) {
   (void)output;
   gv_device *d = dev->pUserData;
@@ -75,17 +75,19 @@ static void on_speaker(ma_device *dev, void *output, const void *input, ma_uint3
   gv_engine_render(d->engine, output, frames);
 }
 
-static int split_start(gv_device *d, const ma_device_config *c) {
+static int split_start(gv_device *d, const ma_device_config *c, int mic_exclusive) {
   ma_device_config in = ma_device_config_init(ma_device_type_capture), out = ma_device_config_init(ma_device_type_playback);
   in.capture = c->capture;
-  in.capture.shareMode = ma_share_mode_exclusive;
   out.playback = c->playback;
   in.sampleRate = out.sampleRate = c->sampleRate;
   in.performanceProfile = out.performanceProfile = c->performanceProfile;
-  in.periodSizeInFrames = 144;
-  in.periods = 1;
-  out.periodSizeInFrames = c->periodSizeInFrames;
-  out.periods = c->periods;
+  in.periodSizeInFrames = out.periodSizeInFrames = c->periodSizeInFrames;
+  in.periods = out.periods = c->periods;
+  if (mic_exclusive) {
+    in.capture.shareMode = ma_share_mode_exclusive;
+    in.periodSizeInFrames = 144;
+    in.periods = 1;
+  }
   in.dataCallback = on_mic;
   out.dataCallback = on_speaker;
   in.pUserData = out.pUserData = d;
@@ -165,8 +167,8 @@ gv_device *gv_device_start(gv_engine *engine, const char *capture_name, const ch
      doubles it until the driver accepts. */
   int mic = (exclusive & GV_EXCLUSIVE_MIC) && c.capture.pDeviceID;
   int out = (exclusive & GV_EXCLUSIVE_SPEAKER) && c.playback.pDeviceID;
-  if (mic && !out && !tap && split_start(d, &c)) {
-    exclusive_in_use = 1;
+  if (!out && !tap && split_start(d, &c, mic)) {
+    exclusive_in_use = mic;
     return d;
   }
   if (mic || out) {
