@@ -172,7 +172,45 @@ static void pongs_are_capped(void) {
   gv_engine_destroy(&e);
 }
 
+static uint8_t waiting[128][GV_QUEUE_BYTES];
+static size_t waiting_len[128];
+static int n_waiting, as_share;
+static void hold(void *user, const uint8_t *packet, size_t len) {
+  (void)user;
+  if (packet[1] & GV_FLAG_PROBE) return;
+  assert(n_waiting < 128);
+  uint8_t *w = waiting[n_waiting];
+  memcpy(w, as_share ? (uint8_t[4]){0x81, 0, 0, 7} : (uint8_t[4]){0, 0, 0, 7}, 4);
+  memcpy(w + 4, packet, len);
+  waiting_len[n_waiting++] = len + 4;
+}
+
+/* Over TCP nothing is lost, but every second the last 150 ms arrive at once. Counts the frames cut or made up. */
+static uint32_t frames_spoiled_by_bursts(int share) {
+  static gv_engine e;
+  static float hum[480], out[960];
+  gv_effect_settings off = {.volume = 100, .gate_release_ms = 200};
+  as_share = share;
+  assert(gv_engine_init(&e, &off, 192000, 256000, hold, NULL) == 0);
+  for (int i = 0; i < 480; i++) hum[i] = 0.1f * sinf(2 * (float)M_PI * 500 * i / SR);
+  for (int t = 0; t < 3000; t++) {
+    gv_engine_capture(&e, hum, 480, 1);
+    if (t < 100 || t % 100 >= 15) {
+      for (int i = 0; i < n_waiting; i++) assert(gv_engine_queue_local(&e, waiting[i], waiting_len[i]) == 0);
+      n_waiting = 0;
+    }
+    gv_engine_render(&e, out, 480);
+  }
+  gv_jitter *j = &e.senders[0].jitter;
+  uint32_t spoiled = j->stats.lost + j->stats.late + j->stats.drained + j->stats.rebuffered;
+  gv_engine_destroy(&e);
+  n_waiting = 0;
+  return spoiled;
+}
+
 int main(void) {
+  assert(frames_spoiled_by_bursts(1) == 0);
+  assert(frames_spoiled_by_bursts(0) > 0);
   static float l[SR], r[SR];
   bitrate_follows_setting();
   pongs_are_capped();

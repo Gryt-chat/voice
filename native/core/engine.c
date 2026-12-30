@@ -24,6 +24,7 @@
 /* Someone silent this long has left or muted: their decoder is freed until they speak again. */
 #define SENDER_TIMEOUT_MS 10000
 #define SPEAKING_HOLD_MS 250
+#define SHARE_MS 180
 #define SPARE_OVER_MS (2 * FRAME_MS)
 #define SPARE_AFTER_MS 10000
 #define SPARE_EVERY_MS 1000
@@ -376,7 +377,9 @@ static void receive_at(gv_engine *e, const uint8_t *bytes, size_t len, double at
     s->used = 1;
     s->id = id;
     s->last_speaking_ms = -1e9;
-    gv_jitter_init(&s->jitter, FRAME_MS, 5, 120);
+    /* The app sets the top bit on a share's sound, which can wait longer than a voice. */
+    int share = id >> 31;
+    gv_jitter_init(&s->jitter, FRAME_MS, share ? SHARE_MS : 5, share ? SHARE_MS : 120);
   }
   s->last_heard_ms = e->now_ms;
   gv_jitter_push(&s->jitter, &p, e->now_ms);

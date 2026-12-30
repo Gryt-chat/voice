@@ -25,7 +25,7 @@ typedef struct gv_cue {
 #define GV_QUEUE_SLOTS 512
 #define GV_QUEUE_BYTES (4 + GV_HEADER_BYTES + GV_MAX_OPUS_BYTES)
 /* Packets from a second thread that isn't the network's, such as a share's sound coming in another way. */
-#define GV_LOCAL_SLOTS 128
+#define GV_LOCAL_SLOTS 512
 
 /* One packet, ready for the host to send to the SFU. Called on the audio thread, so it must not block. */
 typedef void (*gv_send_fn)(void *user, const uint8_t *packet, size_t len);
