@@ -40,6 +40,9 @@ typedef struct {
   OpusDecoder *decoder;
   double spare_ms;
   uint32_t spare_trouble;
+  /* The loudest this sender has been, fading over seconds, and for how many frames they've been far below it. */
+  double loudest;
+  int quiet_for;
   float pending[GV_FRAME * 2 * 2];
   size_t pending_frames;
 } gv_sender;

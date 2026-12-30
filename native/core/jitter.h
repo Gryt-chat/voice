@@ -9,6 +9,7 @@
 #include "packet.h"
 
 #define GV_JITTER_WINDOW 400
+#define GV_JITTER_MEMORY 15
 #define GV_JITTER_SLOTS 512
 #define GV_JITTER_MAX_QUEUED 400
 
@@ -33,6 +34,12 @@ typedef struct {
   uint16_t held_seq;
   uint16_t next;
   int concealed, over, speaking;
+  /* Set, the target is the deepest of the last GV_JITTER_MEMORY windows, so it doesn't swing with each burst. */
+  int remember;
+  double worst[GV_JITTER_MEMORY], kept;
+  int worst_at, in_worst;
+  /* The player sets quiet and spare. With remember set it also takes the extra frame when shrink asks for it. */
+  int quiet, spare, since_shrunk, shrink;
   double transits[GV_JITTER_WINDOW];
   size_t n_transits, transit_head;
   struct { uint32_t late, duplicate, lost, drained, rebuffered; } stats;
@@ -43,6 +50,8 @@ void gv_jitter_push(gv_jitter *j, const gv_packet *p, double arrival_ms);
 /* Called once a frame. On GV_PULL_PACKET, *out points at a copy that stays valid until the next push. */
 gv_pull_kind gv_jitter_pull(gv_jitter *j, gv_packet *out);
 double gv_jitter_target_ms(const gv_jitter *j);
+/* The frame after the one just pulled, taken off the queue to shorten the delay. 0 when it isn't there. */
+int gv_jitter_take_extra(gv_jitter *j, gv_packet *out);
 void gv_jitter_drop(gv_jitter *j);
 double gv_jitter_depth_ms(const gv_jitter *j);
 

@@ -208,7 +208,35 @@ static uint32_t frames_spoiled_by_bursts(int share) {
   return spoiled;
 }
 
+/* Somebody talking 0.8 s of each second: ten bad seconds with a 60 ms burst every 1.5 s, then a clean line. */
+static void a_voice_keeps_its_buffer_through_bursts_and_gives_it_back(void) {
+  static gv_engine e;
+  static float in[480], out[960];
+  gv_effect_settings off = {.volume = 100, .gate_release_ms = 200};
+  as_share = 0;
+  assert(gv_engine_init(&e, &off, 192000, 256000, hold, NULL) == 0);
+  uint32_t cut_in_patch = 0;
+  float ms[GV_MAX_SENDERS];
+  uint32_t ids[GV_MAX_SENDERS];
+  for (int t = 0; t < 4000; t++) {
+    for (int i = 0; i < 480; i++) in[i] = t % 100 < 80 ? 0.1f * sinf(2 * (float)M_PI * 500 * i / SR) : 0;
+    gv_engine_capture(&e, in, 480, 1);
+    if (t < 200 || t >= 1200 || t % 150 < 50 || t % 150 >= 56) {
+      for (int i = 0; i < n_waiting; i++) assert(gv_engine_queue(&e, waiting[i], waiting_len[i]) == 0);
+      n_waiting = 0;
+    }
+    gv_engine_render(&e, out, 480);
+    if (t == 1200) cut_in_patch = e.senders[0].jitter.stats.drained;
+    if (t == 1200) assert(gv_engine_buffered(&e, ids, ms, GV_MAX_SENDERS) == 1 && ms[0] >= 40);
+  }
+  assert(cut_in_patch == 0);
+  assert(e.senders[0].jitter.stats.lost <= 60 / 2.5);
+  assert(gv_engine_buffered(&e, ids, ms, GV_MAX_SENDERS) == 1 && ms[0] < 15);
+  gv_engine_destroy(&e);
+}
+
 int main(void) {
+  a_voice_keeps_its_buffer_through_bursts_and_gives_it_back();
   assert(frames_spoiled_by_bursts(1) == 0);
   assert(frames_spoiled_by_bursts(0) > 0);
   static float l[SR], r[SR];

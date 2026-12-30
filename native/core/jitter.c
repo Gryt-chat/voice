@@ -9,6 +9,9 @@
 #define DRAIN_AFTER_PULLS 20
 /* Further behind than this, draining can't catch up, so playback jumps to the live end (GRYT-2830). */
 #define BEHIND_MS 300
+/* With nobody pausing, shrinking costs one frame in this many: 2 s at 2.5 ms. */
+#define SHRINK_ALOUD_PULLS 800
+#define SHRINK_QUIET_PULLS 2
 
 void gv_jitter_init(gv_jitter *j, double frame_ms, double min_ms, double max_ms) {
   memset(j, 0, sizeof *j);
@@ -27,7 +30,7 @@ static int cmp(const void *a, const void *b) {
   return (x > y) - (x < y);
 }
 
-double gv_jitter_target_ms(const gv_jitter *j) {
+static double measured_ms(const gv_jitter *j) {
   double floor_ms = j->min_ms > 2 * j->frame_ms ? j->min_ms : 2 * j->frame_ms;
   if (j->n_transits < 10) return floor_ms;
   double sorted[GV_JITTER_WINDOW];
@@ -36,6 +39,21 @@ double gv_jitter_target_ms(const gv_jitter *j) {
   double spread = sorted[(size_t)(j->n_transits * 0.99)] - sorted[0] + j->frame_ms;
   if (spread < j->min_ms) spread = j->min_ms;
   return spread > j->max_ms ? j->max_ms : spread;
+}
+
+double gv_jitter_target_ms(const gv_jitter *j) { return j->remember && j->kept > 0 ? j->kept : measured_ms(j); }
+
+static void remember(gv_jitter *j) {
+  double now = measured_ms(j);
+  if (++j->in_worst >= GV_JITTER_WINDOW) {
+    j->in_worst = 0;
+    j->worst_at = (j->worst_at + 1) % GV_JITTER_MEMORY;
+    j->worst[j->worst_at] = 0;
+  }
+  if (now > j->worst[j->worst_at]) j->worst[j->worst_at] = now;
+  j->kept = 0;
+  for (int i = 0; i < GV_JITTER_MEMORY; i++)
+    if (j->worst[i] > j->kept) j->kept = j->worst[i];
 }
 
 double gv_jitter_depth_ms(const gv_jitter *j) {
@@ -58,6 +76,8 @@ void gv_jitter_push(gv_jitter *j, const gv_packet *p, double arrival_ms) {
     j->transits[j->transit_head] = transit;
     j->transit_head = (j->transit_head + 1) % GV_JITTER_WINDOW;
   }
+
+  if (j->remember) remember(j);
 
   if (!j->has_next) {
     j->has_next = 1;
@@ -95,6 +115,25 @@ void gv_jitter_drop(gv_jitter *j) {
   j->stats.drained++;
 }
 
+static void fill(gv_packet *out, const gv_slot *s) {
+  out->flags = s->flags;
+  out->seq = s->seq;
+  out->timestamp = s->timestamp;
+  out->opus = s->opus;
+  out->opus_len = s->opus_len;
+}
+
+int gv_jitter_take_extra(gv_jitter *j, gv_packet *out) {
+  gv_slot *s = slot(j, j->next);
+  if (!s) return 0;
+  take(j, s);
+  j->next++;
+  j->stats.drained++;
+  j->since_shrunk = 0;
+  fill(out, s);
+  return 1;
+}
+
 gv_pull_kind gv_jitter_pull(gv_jitter *j, gv_packet *out) {
   if (!j->has_next) return GV_PULL_SILENCE;
   double target = gv_jitter_target_ms(j);
@@ -110,7 +149,9 @@ gv_pull_kind gv_jitter_pull(gv_jitter *j, gv_packet *out) {
   }
   /* Too much queued for too long: skip a frame, so delay comes back down after a burst. */
   j->over = excess > DRAIN_EXCESS_FRAMES * j->frame_ms ? j->over + 1 : 0;
-  if (j->over >= DRAIN_AFTER_PULLS) {
+  if (j->since_shrunk < SHRINK_ALOUD_PULLS) j->since_shrunk++;
+  j->shrink = j->remember && (j->spare || j->over >= DRAIN_AFTER_PULLS) && j->since_shrunk >= (j->quiet ? SHRINK_QUIET_PULLS : SHRINK_ALOUD_PULLS);
+  if (!j->remember && j->over >= DRAIN_AFTER_PULLS) {
     gv_jitter_drop(j);
     j->over = 0;
   }
@@ -121,11 +162,7 @@ gv_pull_kind gv_jitter_pull(gv_jitter *j, gv_packet *out) {
     j->next++;
     j->concealed = 0;
     j->speaking = (s->flags & GV_FLAG_SPEAKING) != 0;
-    out->flags = s->flags;
-    out->seq = s->seq;
-    out->timestamp = s->timestamp;
-    out->opus = s->opus;
-    out->opus_len = s->opus_len;
+    fill(out, s);
     return GV_PULL_PACKET;
   }
 
