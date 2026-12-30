@@ -24,9 +24,15 @@
 /* Someone silent this long has left or muted: their decoder is freed until they speak again. */
 #define SENDER_TIMEOUT_MS 10000
 #define SPEAKING_HOLD_MS 250
+#define SHARE_MS 180
+/* 30 dB under the loudest, or under -50 dBFS, for 50 ms: the end of a word has died away. */
+#define QUIET_BESIDE 1e-3
+#define QUIET 1e-5
+#define QUIET_FRAMES 20
+#define LOUDEST_FADES 0.9995
+#define VOICE_MAX_MS 100
 #define SPARE_OVER_MS (2 * FRAME_MS)
-#define SPARE_AFTER_MS 10000
-#define SPARE_EVERY_MS 1000
+#define SPARE_AFTER_MS 5000
 
 static double monotonic_ms(void) {
 #ifdef _WIN32
@@ -376,13 +382,24 @@ static void receive_at(gv_engine *e, const uint8_t *bytes, size_t len, double at
     s->used = 1;
     s->id = id;
     s->last_speaking_ms = -1e9;
-    gv_jitter_init(&s->jitter, FRAME_MS, 5, 120);
+    /* The app sets the top bit on a share's sound, which can wait longer than a voice. */
+    int share = id >> 31;
+    gv_jitter_init(&s->jitter, FRAME_MS, share ? SHARE_MS : 5, share ? SHARE_MS : VOICE_MAX_MS);
+    s->jitter.remember = 1;
   }
   s->last_heard_ms = e->now_ms;
   gv_jitter_push(&s->jitter, &p, e->now_ms);
 }
 
 void gv_engine_receive(gv_engine *e, const uint8_t *bytes, size_t len) { receive_at(e, bytes, len, e->clock()); }
+
+static void note_quiet(gv_sender *s, const float *frame) {
+  double power = 0;
+  for (int i = 0; i < GV_FRAME * 2; i++) power += frame[i] * frame[i] / (GV_FRAME * 2);
+  s->loudest = power > s->loudest * LOUDEST_FADES ? power : s->loudest * LOUDEST_FADES;
+  s->quiet_for = power < QUIET || power < s->loudest * QUIET_BESIDE ? s->quiet_for + 1 : 0;
+  s->jitter.quiet = s->quiet_for >= QUIET_FRAMES;
+}
 
 /* One frame from a sender's jitter buffer into its pending stereo samples. */
 static void pull_frame(gv_sender *s, double now_ms) {
@@ -393,6 +410,11 @@ static void pull_frame(gv_sender *s, double now_ms) {
   if (k == GV_PULL_PACKET) {
     got = gryt_decode(s->decoder, p.opus, (int)p.opus_len, out, GV_FRAME);
     if (p.flags & GV_FLAG_SPEAKING) s->last_speaking_ms = now_ms;
+    float extra[GV_FRAME * 2];
+    if (got == GV_FRAME && s->jitter.shrink && gv_jitter_take_extra(&s->jitter, &p) &&
+        gryt_decode(s->decoder, p.opus, (int)p.opus_len, extra, GV_FRAME) == GV_FRAME)
+      for (int i = 0; i < GV_FRAME * 2; i++) out[i] += (extra[i] - out[i]) * (float)(i / 2 + 1) / GV_FRAME;
+    note_quiet(s, out);
   }
   else if (k == GV_PULL_LOST) got = gryt_decode(s->decoder, NULL, 0, out, GV_FRAME);
   if (got != GV_FRAME) memset(out, 0, GV_FRAME * 2 * sizeof(float));
@@ -452,10 +474,10 @@ void gv_engine_render(gv_engine *e, float *out, size_t frames) {
     if (!j->playing || trouble != s->spare_trouble || gv_jitter_depth_ms(j) - gv_jitter_target_ms(j) <= SPARE_OVER_MS) {
       s->spare_ms = 0;
       s->spare_trouble = trouble;
-    } else if ((s->spare_ms += frames * 1000.0 / SAMPLE_RATE) >= SPARE_AFTER_MS) {
-      gv_jitter_drop(j);
-      s->spare_ms -= SPARE_EVERY_MS;
+    } else {
+      s->spare_ms += frames * 1000.0 / SAMPLE_RATE;
     }
+    j->spare = s->spare_ms >= SPARE_AFTER_MS;
     double sum = 0;
     float gain = gain_for(e, s->id);
     for (size_t done = 0; done < frames;) {
