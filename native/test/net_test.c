@@ -179,6 +179,12 @@ int main(void) {
   /* Past the 2 s UDP gets: it answered, so /audio-ws is never dialled. */
   nanosleep(&(struct timespec){1, 500000000L}, NULL);
   assert(ws_conns == 0 && gv_net_chosen(net) == 1);
+  /* The address in use dies: the other one takes over once it has been quiet for GV_SILENT_MS. */
+  atomic_store(&net->chosen, 0);
+  nanosleep(&(struct timespec){1, 0}, NULL);
+  assert(gv_net_chosen(net) == 0);
+  nanosleep(&(struct timespec){3, 0}, NULL);
+  assert(gv_net_chosen(net) == 1);
   /* The last counter goes out once; after it nothing is sealed and the route reads as lost. */
   atomic_store(&net->counter, UINT32_MAX - 1);
   static const uint8_t header[GV_HEADER_BYTES] = {0};

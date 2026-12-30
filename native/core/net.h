@@ -14,7 +14,7 @@ typedef struct gv_net gv_net;
 gv_net *gv_net_open(gv_engine *engine, const char *const *addrs, int n_addrs, uint32_t session, const uint8_t key[32],
                     const char *ws_url);
 void gv_net_close(gv_net *n);
-/* Which of the offered addresses answered first, -1 while none has, or n_addrs while on /audio-ws. */
+/* Which of the offered addresses is in use, -1 while none has, or n_addrs while on /audio-ws. */
 int gv_net_chosen(const gv_net *n);
 
 #endif

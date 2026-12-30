@@ -49,6 +49,9 @@ typedef socklen_t gv_socklen;
 /* The SFU learns an address only from a sealed packet, so a muted listener on a new network must send one. */
 #define GV_KEEPALIVE_MS 2000
 #define GV_ROUTE_CHECK_MS 200
+/* The SFU answers every keep-alive, so past this the address in use is gone. Every one is asked again, quickly until GV_SEARCH_MS. */
+#define GV_SILENT_MS 3000
+#define GV_SEARCH_MS 10000
 /* How long sealed UDP gets to bring something back before /audio-ws, as the web engine gives WebTransport. */
 #define GV_UDP_WAIT_MS 2000
 #define GV_WS_CONNECT_MS 3000
@@ -64,6 +67,8 @@ struct gv_net {
   char ws_url[1024];
   gv_ws *ws;
   uint64_t opened_ms;
+  /* When the address in use last answered. Only the receive thread touches it. */
+  uint64_t heard_ms;
   uint32_t session;
   /* Bumped from the audio thread and the receive thread: a repeated counter reuses a nonce. */
   _Atomic uint32_t counter;
@@ -131,8 +136,7 @@ static int same(const struct sockaddr_storage *a, const struct sockaddr_storage 
   return memcmp(a, b, (size_t)len) == 0;
 }
 
-static void send_packet(void *user, const uint8_t *packet, size_t len) {
-  gv_net *n = user;
+static void send_to(gv_net *n, const uint8_t *packet, size_t len, int everyone) {
   if (atomic_load(&n->on_ws)) {
     gv_ws_send(n->ws, packet, len);
     return;
@@ -152,11 +156,13 @@ static void send_packet(void *user, const uint8_t *packet, size_t len) {
   int chosen = atomic_load(&n->chosen);
   /* Until an address answers, every offered one gets the packet, as the browser races WebTransport (GRYT-1821). */
   for (int i = 0; i < n->n_addrs; i++)
-    if (chosen < 0 || chosen == i)
+    if (everyone || chosen < 0 || chosen == i)
       /* Winsock takes a char* and an int length, so the casts are the price of
          one call site rather than two copies of this loop. */
       sendto(n->fd, (const char *)out, (int)sealed, 0, (struct sockaddr *)&n->addrs[i], (int)n->addr_len[i]);
 }
+
+static void send_packet(void *user, const uint8_t *packet, size_t len) { send_to(user, packet, len, 0); }
 
 /* Which local address the OS would send from now. UDP connect only looks the route up. */
 static int moved(gv_net *n) {
@@ -173,9 +179,9 @@ static int moved(gv_net *n) {
 }
 
 /* A header and no payload: it opens, so the SFU follows it, and the hub forwards nothing that short. */
-static void keep_alive(gv_net *n) {
+static void keep_alive(gv_net *n, int everyone) {
   static const uint8_t header[GV_HEADER_BYTES] = {0};
-  send_packet(n, header, sizeof header);
+  send_to(n, header, sizeof header, everyone);
 }
 
 static void receive_loop_body(gv_net *n) {
@@ -186,7 +192,7 @@ static void receive_loop_body(gv_net *n) {
     if (atomic_load(&n->on_ws)) {
       /* The keep-alive here only keeps proxies from closing an idle socket; the hub forwards nothing that short. */
       if (t - kept_at >= GV_KEEPALIVE_MS) {
-        keep_alive(n);
+        keep_alive(n, 0);
         kept_at = t;
       }
       int got = gv_ws_recv(n->ws, buf, sizeof buf, GV_RECV_TIMEOUT_MS);
@@ -206,8 +212,10 @@ static void receive_loop_body(gv_net *n) {
     }
     if (t >= check_at) {
       check_at = t + GV_ROUTE_CHECK_MS;
-      if (moved(n) || t - kept_at >= GV_KEEPALIVE_MS) {
-        keep_alive(n);
+      uint64_t quiet = atomic_load(&n->chosen) < 0 ? 0 : t - n->heard_ms;
+      int searching = quiet > GV_SILENT_MS;
+      if (moved(n) || t - kept_at >= GV_KEEPALIVE_MS || (searching && quiet < GV_SEARCH_MS)) {
+        keep_alive(n, searching);
         kept_at = t;
       }
     }
@@ -225,8 +233,10 @@ static void receive_loop_body(gv_net *n) {
     /* Clear part from the SFU: its sender id, then the packet header. */
     if (gv_open(n->key, GV_FROM_SFU, buf, (size_t)got, 4 + GV_HEADER_BYTES, &n->replay, &session, &secret, &secret_len) != 0) continue;
     if (session != n->session) continue;
-    int none = -1;
-    atomic_compare_exchange_strong(&n->chosen, &none, which);
+    /* Another address only takes over from one that has gone quiet, so two good ones don't swap places. */
+    int chosen = atomic_load(&n->chosen);
+    if (chosen < 0 || (chosen != which && t - n->heard_ms > GV_SILENT_MS)) atomic_store(&n->chosen, chosen = which);
+    if (chosen == which) n->heard_ms = t;
     gv_engine_queue(n->engine, buf + GV_SEAL_PREFIX, 4 + GV_HEADER_BYTES + secret_len);
   }
 }
