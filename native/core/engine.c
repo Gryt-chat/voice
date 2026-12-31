@@ -264,7 +264,7 @@ static void mix_cue(gv_engine *e, float *out, size_t frames) {
 
 /* shortcut: two changes within one audio block can tear; settings move by hand, so that's a few ms of odd gate. */
 void gv_engine_set_gains(gv_engine *e, const uint32_t *ids, const float *gains, int n) {
-  if (n > GV_MAX_SENDERS) n = GV_MAX_SENDERS;
+  if (n > GV_MAX_GAINS) n = GV_MAX_GAINS;
   for (int i = 0; i < n; i++) {
     e->pending_gain_ids[i] = ids[i];
     e->pending_gains[i] = gains[i];

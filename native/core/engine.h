@@ -21,6 +21,8 @@ typedef struct gv_cue {
 #define GV_FRAME 120
 #define GV_MAX_SENDERS 16
 #define GV_PINGS 8
+/* A share or a browser tab that is silent now has a volume too, so there are more of these than senders. */
+#define GV_MAX_GAINS 64
 /* Packets the network thread can hand over between two audio callbacks: a full second at 16 talkers would need 6400. */
 #define GV_QUEUE_SLOTS 512
 #define GV_QUEUE_BYTES (4 + GV_HEADER_BYTES + GV_MAX_OPUS_BYTES)
@@ -82,8 +84,8 @@ typedef struct {
   /* A new mono bitrate waiting for the audio thread, 0 when none (GRYT-1823). */
   atomic_int pending_bitrate;
   /* Per-sender volume, handed over like the effects (GRYT-1831): anyone not listed plays at 1. */
-  uint32_t gain_ids[GV_MAX_SENDERS], pending_gain_ids[GV_MAX_SENDERS];
-  float gains[GV_MAX_SENDERS], pending_gains[GV_MAX_SENDERS];
+  uint32_t gain_ids[GV_MAX_GAINS], pending_gain_ids[GV_MAX_GAINS];
+  float gains[GV_MAX_GAINS], pending_gains[GV_MAX_GAINS];
   int n_gains, pending_n_gains;
   atomic_bool gains_changed;
   uint16_t seq;

@@ -396,7 +396,13 @@ int main(void) {
     int n = gryt_encode(music, song, 960, opus, sizeof opus);
     assert(n > 0);
     if (t < 80) assert(gv_engine_film(&cinema, film_id, opus, (size_t)n) == 0);
-    if (t == 40) gv_engine_set_gains(&cinema, &film_id, &half, 1);
+    if (t == 40) {
+      /* Behind more volumes than there can be senders. */
+      uint32_t many[40];
+      float volumes[40];
+      for (int i = 0; i < 40; i++) many[i] = i == 39 ? film_id : 1000u + (uint32_t)i, volumes[i] = half;
+      gv_engine_set_gains(&cinema, many, volumes, 40);
+    }
     if (t == 80) assert(gv_engine_film(&cinema, film_id, NULL, 0) == 0);
     for (int k = 0; k < 960 / GV_FRAME; k++) {
       static float room[GV_FRAME * 2];
