@@ -176,6 +176,15 @@ static void play(const char *rest) {
   if (active() && n > GV_SENDER_BYTES + GV_HEADER_BYTES) gv_voice_queue(active(), packet, (size_t)n);
 }
 
+/* film <id> <packet>: a film's own sound, or none to drop what waits. */
+static void film(const char *rest) {
+  uint8_t packet[GV_FILM_BYTES];
+  char *end;
+  uint32_t id = (uint32_t)strtoul(rest, &end, 10);
+  int n = *end == ' ' ? unbase64(end + 1, packet, sizeof packet) : 0;
+  if (active() && id && n >= 0) gv_voice_film(active(), id, packet, (size_t)n);
+}
+
 /* Raw interleaved stereo float at 48 kHz: exclusive mode holds the output, so the app's own sounds come through here. */
 static void chime(const char *path) {
   if (!active()) return;
@@ -352,6 +361,7 @@ static void command(char *line) {
   }
 #endif
   else if (!strcmp(line, "play")) play(rest);
+  else if (!strcmp(line, "film")) film(rest);
   else if (!strcmp(line, "chime")) chime(rest);
   else if (!strcmp(line, "quit")) quit = 1;
 }

@@ -381,6 +381,49 @@ int main(void) {
   assert(gv_engine_buffered(&deep, ids, deep_ms, GV_MAX_SENDERS) == 1 && deep_ms[0] < 10);
   assert(gv_engine_concealed(&deep, ids, made_up, GV_MAX_SENDERS) == 1 && made_up[0] == 0);
   gv_engine_destroy(&deep);
+  {
+  /* A film's sound: 20 ms packets, heard after 40 ms, at its own volume, gone at once when it's told to stop. */
+  static gv_engine cinema;
+  assert(gv_engine_init(&cinema, &off, 192000, 256000, to_deep, NULL) == 0);
+  OpusEncoder *music = gryt_encoder_create(SR, 2, 2049, 128000, 5);
+  static float song[960 * 2];
+  unsigned char opus[GV_FILM_BYTES];
+  uint32_t film_id = 0x40000001u;
+  float half = 0.5f, loud = 0, soft = 0, after = 0;
+  int heard_at = -1;
+  for (int t = 0; t < 100; t++) {
+    for (int i = 0; i < 960; i++) song[i * 2] = song[i * 2 + 1] = 0.4f * sinf(2 * (float)M_PI * 440 * (float)(t * 960 + i) / SR);
+    int n = gryt_encode(music, song, 960, opus, sizeof opus);
+    assert(n > 0);
+    if (t < 80) assert(gv_engine_film(&cinema, film_id, opus, (size_t)n) == 0);
+    if (t == 40) {
+      /* Behind more volumes than there can be senders. */
+      uint32_t many[40];
+      float volumes[40];
+      for (int i = 0; i < 40; i++) many[i] = i == 39 ? film_id : 1000u + (uint32_t)i, volumes[i] = half;
+      gv_engine_set_gains(&cinema, many, volumes, 40);
+    }
+    if (t == 80) assert(gv_engine_film(&cinema, film_id, NULL, 0) == 0);
+    for (int k = 0; k < 960 / GV_FRAME; k++) {
+      static float room[GV_FRAME * 2];
+      gv_engine_render(&cinema, room, GV_FRAME);
+      float top = 0;
+      for (int i = 0; i < GV_FRAME * 2; i++) if (fabsf(room[i]) > top) top = fabsf(room[i]);
+      if (top > 0.1f && heard_at < 0) heard_at = t;
+      if (t > 10 && t < 40 && top > loud) loud = top;
+      if (t > 50 && t < 80 && top > soft) soft = top;
+      if (t > 80 && top > after) after = top;
+    }
+  }
+  assert(heard_at == 1 && loud > 0.35f && loud < 0.5f && fabsf(soft - loud / 2) < 0.03f && after == 0);
+  /* Far too much at once, and nonsense, do no harm. */
+  for (int t = 0; t < 60; t++) gv_engine_film(&cinema, film_id, opus, 50);
+  static float flood[GV_FRAME * 2];
+  gv_engine_render(&cinema, flood, GV_FRAME);
+  assert(gv_engine_film(&cinema, 0, opus, 50) == -1 && gv_engine_film(&cinema, 1, opus, GV_FILM_BYTES + 1) == -1);
+  gryt_encoder_destroy(music);
+  gv_engine_destroy(&cinema);
+  }
   printf("native engine ok: a beep through capture and render in %.1f ms with no network, at %.2f; a one-sided mic sent in both ears; real stereo kept apart (right %.3f); muted sends nothing; speaking named and cleared; levels about -9 dB for a 0.5 beep, the mic silent when muted; per-sender volume; round trips measured to a tenth of a ms of a known delay; a buffer started a device period deep drains to %.1f ms\n",
          delay_ms, peak, right, deep_ms[0]);
   return 0;
