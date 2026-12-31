@@ -27,6 +27,14 @@ typedef struct gv_cue {
 /* Packets from a second thread that isn't the network's, such as a share's sound coming in another way. */
 #define GV_LOCAL_SLOTS 512
 
+/* Films playing at once, and how much sound each can have waiting: half a second. */
+#define GV_MAX_FILMS 4
+#define GV_FILM_FRAMES 24000
+/* The longest an Opus packet can be, 120 ms. Films use 20 ms ones, where calls use 2.5. */
+#define GV_FILM_PACKET 5760
+#define GV_FILM_SLOTS 64
+#define GV_FILM_BYTES 1500
+
 /* One packet, ready for the host to send to the SFU. Called on the audio thread, so it must not block. */
 typedef void (*gv_send_fn)(void *user, const uint8_t *packet, size_t len);
 
@@ -46,6 +54,17 @@ typedef struct {
   float pending[GV_FRAME * 2 * 2];
   size_t pending_frames;
 } gv_sender;
+
+/* A film's own sound, as the site sent it. It comes on time from this computer, so it needs no jitter buffer. */
+typedef struct {
+  uint32_t id;
+  OpusDecoder *decoder;
+  double last_heard_ms;
+  /* Interleaved stereo, oldest first, playing once enough has come. */
+  float pending[GV_FILM_FRAMES * 2];
+  size_t pending_frames;
+  int playing;
+} gv_film;
 
 typedef struct {
   gv_effects effects;
@@ -110,6 +129,12 @@ typedef struct {
   uint16_t local_len[GV_LOCAL_SLOTS];
   double local_at[GV_LOCAL_SLOTS];
   atomic_uint local_head, local_tail;
+  gv_film films[GV_MAX_FILMS];
+  float film_frame[GV_FILM_PACKET * 2];
+  uint8_t film[GV_FILM_SLOTS][GV_FILM_BYTES];
+  uint16_t film_len[GV_FILM_SLOTS];
+  uint32_t film_id[GV_FILM_SLOTS];
+  atomic_uint film_head, film_tail;
   /* render takes cue_next and hands a finished cue back in cue_spent, so the audio thread never frees. */
   gv_cue *_Atomic cue_next;
   gv_cue *_Atomic cue_spent;
@@ -128,6 +153,9 @@ void gv_engine_receive(gv_engine *e, const uint8_t *bytes, size_t len);
 int gv_engine_queue(gv_engine *e, const uint8_t *bytes, size_t len);
 /* gv_engine_queue for one more thread, alongside the network's. -1 when full. */
 int gv_engine_queue_local(gv_engine *e, const uint8_t *bytes, size_t len);
+/* An Opus packet of a film, any length, to be played now. None drops what's waiting, for a pause or a skip.
+   Its volume is the gain for this id. From one thread at a time. -1 when the queue is full or the packet too big. */
+int gv_engine_film(gv_engine *e, uint32_t id, const uint8_t *opus, size_t len);
 /* Everyone mixed, interleaved stereo. Also moves the engine's clock on. */
 void gv_engine_render(gv_engine *e, float *out, size_t frames);
 void gv_engine_set_sending(gv_engine *e, int on);

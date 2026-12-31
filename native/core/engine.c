@@ -15,6 +15,8 @@
 #define GV_PONGS_PER_S 10
 #define SAMPLE_RATE 48000
 #define FRAME_MS (GV_FRAME * 1000.0 / SAMPLE_RATE)
+/* A film starts once it has 40 ms, so a packet that comes late isn't heard. */
+#define FILM_READY 1920
 /* Two seconds of stereo after the sides last differed, so a song doesn't flip back and forth. */
 #define STEREO_HOLD_FRAMES (2 * SAMPLE_RATE / GV_FRAME)
 /* A side is heard above about -70 dBFS, and silent beside the other 30 dB down: a mono mic on one input. */
@@ -85,7 +87,16 @@ static void drop_sender(gv_sender *s) {
   memset(s, 0, sizeof *s);
 }
 
+static void drop_film(gv_film *f) {
+  if (f->decoder) gryt_decoder_destroy(f->decoder);
+  f->decoder = NULL;
+  f->id = 0;
+  f->pending_frames = 0;
+  f->playing = 0;
+}
+
 void gv_engine_destroy(gv_engine *e) {
+  for (int i = 0; i < GV_MAX_FILMS; i++) drop_film(&e->films[i]);
   if (e->mono) gryt_encoder_destroy(e->mono);
   if (e->stereo) gryt_encoder_destroy(e->stereo);
   for (int i = 0; i < GV_MAX_SENDERS; i++) drop_sender(&e->senders[i]);
@@ -443,6 +454,66 @@ int gv_engine_queue_local(gv_engine *e, const uint8_t *bytes, size_t len) {
   return 0;
 }
 
+int gv_engine_film(gv_engine *e, uint32_t id, const uint8_t *opus, size_t len) {
+  unsigned head = atomic_load_explicit(&e->film_head, memory_order_relaxed);
+  unsigned tail = atomic_load_explicit(&e->film_tail, memory_order_acquire);
+  if (!id || len > GV_FILM_BYTES || head - tail >= GV_FILM_SLOTS) return -1;
+  if (len) memcpy(e->film[head % GV_FILM_SLOTS], opus, len);
+  e->film_len[head % GV_FILM_SLOTS] = (uint16_t)len;
+  e->film_id[head % GV_FILM_SLOTS] = id;
+  atomic_store_explicit(&e->film_head, head + 1, memory_order_release);
+  return 0;
+}
+
+static void film_packet(gv_engine *e, uint32_t id, const uint8_t *opus, size_t len) {
+  gv_film *f = NULL;
+  for (int i = 0; i < GV_MAX_FILMS && !f; i++) if (e->films[i].id == id) f = &e->films[i];
+  if (!len) {
+    if (f) drop_film(f);
+    return;
+  }
+  for (int i = 0; i < GV_MAX_FILMS && !f; i++) if (!e->films[i].id) f = &e->films[i];
+  if (!f) return;
+  if (!f->decoder && !(f->decoder = gryt_decoder_create(SAMPLE_RATE, 2))) return;
+  f->id = id;
+  f->last_heard_ms = e->now_ms;
+  int got = gryt_decode(f->decoder, opus, (int)len, e->film_frame, GV_FILM_PACKET);
+  if (got <= 0) return;
+  /* This computer's clock runs a little slower than the server's, or something held us up: skip to the newest. */
+  size_t room = GV_FILM_FRAMES - (size_t)got;
+  if (f->pending_frames > room) {
+    size_t gone = f->pending_frames - FILM_READY;
+    memmove(f->pending, f->pending + gone * 2, FILM_READY * 2 * sizeof(float));
+    f->pending_frames = FILM_READY;
+  }
+  memcpy(f->pending + f->pending_frames * 2, e->film_frame, (size_t)got * 2 * sizeof(float));
+  f->pending_frames += (size_t)got;
+}
+
+static void mix_films(gv_engine *e, float *out, size_t frames) {
+  unsigned head = atomic_load_explicit(&e->film_head, memory_order_acquire);
+  for (unsigned t = atomic_load_explicit(&e->film_tail, memory_order_relaxed); t != head; t++) {
+    film_packet(e, e->film_id[t % GV_FILM_SLOTS], e->film[t % GV_FILM_SLOTS], e->film_len[t % GV_FILM_SLOTS]);
+    atomic_store_explicit(&e->film_tail, t + 1, memory_order_release);
+  }
+  for (int i = 0; i < GV_MAX_FILMS; i++) {
+    gv_film *f = &e->films[i];
+    if (!f->id) continue;
+    if (e->now_ms - f->last_heard_ms > SENDER_TIMEOUT_MS) {
+      drop_film(f);
+      continue;
+    }
+    if (!f->playing && f->pending_frames < FILM_READY) continue;
+    f->playing = 1;
+    size_t take = frames < f->pending_frames ? frames : f->pending_frames;
+    float gain = gain_for(e, f->id);
+    for (size_t k = 0; k < take * 2; k++) out[k] += f->pending[k] * gain;
+    f->pending_frames -= take;
+    memmove(f->pending, f->pending + take * 2, f->pending_frames * 2 * sizeof(float));
+    if (take < frames) f->playing = 0;
+  }
+}
+
 void gv_engine_render(gv_engine *e, float *out, size_t frames) {
   unsigned head = atomic_load_explicit(&e->queue_head, memory_order_acquire);
   for (unsigned t = atomic_load_explicit(&e->queue_tail, memory_order_relaxed); t != head; t++) {
@@ -500,6 +571,7 @@ void gv_engine_render(gv_engine *e, float *out, size_t frames) {
     atomic_store(&e->concealed[i], s->jitter.stats.late + s->jitter.stats.lost);
     atomic_store(&e->slot_id[i], s->id);
   }
+  mix_films(e, out, frames);
   float gain = atomic_load(&e->output_gain);
   if (gain != 1.0f)
     for (size_t k = 0; k < frames * 2; k++) out[k] *= gain;
