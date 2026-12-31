@@ -4,7 +4,7 @@
   <p>The voice engine from <a href="https://github.com/Gryt-chat/gryt">Gryt</a>, published on its own.<br />Signalling, ICE, track management, capture, the audio graph and the connection state machine.</p>
   <p>
     <a href="https://www.npmjs.com/package/@gryt/voice"><img src="https://img.shields.io/npm/v/@gryt/voice?style=flat-square&label=npm&color=968FF8&cacheSeconds=3600" alt="npm" /></a>
-    <a href="LICENSE"><img src="https://img.shields.io/badge/license-AGPL--3.0-968FF8?style=flat-square" alt="License: AGPL-3.0" /></a>
+    <a href="LICENSE"><img src="https://img.shields.io/badge/license-PolyForm%20Noncommercial-968FF8?style=flat-square" alt="License: PolyForm Noncommercial 1.0.0" /></a>
     <a href="https://docs.gryt.chat"><img src="https://img.shields.io/badge/docs-docs.gryt.chat-968FF8?style=flat-square" alt="Docs" /></a>
   </p>
 </div>
@@ -130,17 +130,8 @@ in one place rather than ten, so it cannot fall out of step across repositories.
 
 ## License
 
-[AGPL-3.0](https://github.com/Gryt-chat/gryt/blob/main/LICENSE) — Part of [Gryt](https://github.com/Gryt-chat/gryt)
+[PolyForm Noncommercial 1.0.0](LICENSE) — Part of [Gryt](https://github.com/Gryt-chat/gryt)
 
-[`@gryt/ui`](https://github.com/Gryt-chat/ui) is the exception in this org, and
-deliberately so: it's generic components with nothing of Gryt in them, and
-copyleft there would rule out most of the people who might use it.
+Free for personal and other noncommercial use. Making money with it needs a commercial licence. See [licensing](https://docs.gryt.chat/docs/about/licensing).
 
-This isn't that. Signalling, ICE handling, track management and the connection
-state machine are the product rather than scaffolding around it. Copyleft here
-means somebody running a modified Gryt voice engine as a service publishes their
-changes, which is the same reason the apps are AGPL and applies more strongly
-here than it does to a button.
-
-It's still yours to embed, self-host and modify. The licence only bites for
-running a modified version as a closed service.
+[`@gryt/ui`](https://github.com/Gryt-chat/ui) is the exception in this org. It's MIT, because it's generic components with nothing of Gryt in them.
