@@ -18,7 +18,7 @@ export interface VideoReceiveStats {
 }
 
 export interface VideoReceiver {
-  /** Waits on Safari, where the track is made in a worker. */
+  /** Waits off Chromium, where the track comes from a worker or a canvas. */
   stream: Promise<MediaStream>;
   push(frame: AssembledFrame): void;
   stats(): VideoReceiveStats;
